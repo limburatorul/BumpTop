@@ -4,11 +4,11 @@ cbuffer Frame : register(b0)
 {
     row_major float4x4 VP;
     row_major float4x4 LVP;
-    row_major float4x4 Home;             // the camera at its own place
     float3 Cam;      float Dim;          // Dim: 0 = the room as it is, 1 = blurred and darkened behind a grid or preview
     float3 LightDir; float WallTheme;    // 0 = the wallpaper's colours, 1 = dark, 2 = light
     float2 Screen;   float2 Room;        // pixels; the floor's half width and half depth
     float3 Accent;   float WallH;
+    float  Reach;                        // how far up the walls the wallpaper goes
 };
 
 cbuffer Object : register(b1)
@@ -86,12 +86,16 @@ RoomV RoomVS(uint id : SV_VertexID)
 
 float Corner(float d) { return 1 - 0.42 * exp(-max(d, 0) * 1.1); }
 
-// The wallpaper as a projector standing at the camera's own place throws it: one picture over floor and walls,
-// which from there looks just as it does on the flat desktop. Past its edge (seen only from closer by) it turns back.
-float3 Thrown(float3 p)
+// The wallpaper as one sheet, on the floor and folded up the walls: every wall shows its part in its own perspective.
+// A plane seen from a point is what keeps straight lines straight on each wall and lets two walls meet in the same
+// point of the picture at their corner; the point is above the floor's near edge, so high that the picture is about
+// as large on the walls as on the floor. What is above the sheet's edge (the screen's far corners) turns back.
+float3 Sheet(float3 p)
 {
-    float4 h = mul(float4(p, 1), Home);
-    float2 uv = float2(0.5, -0.5) * h.xy / max(h.w, 0.5) + 0.5;
+    const float High = 25;
+    float2 at = float2(p.x, p.z - Room.y) * High / max(High - p.y, 1);
+    float wide = 2 * Room.x * High / max(High - Reach, 1), deep = wide * Screen.y / Screen.x;
+    float2 uv = float2(at.x / wide + 0.5, at.y / deep + Room.y / Room.x * Screen.x / Screen.y);
     return Pic.Sample(Smooth, 1 - abs(1 - abs(uv))).rgb;
 }
 
@@ -106,7 +110,7 @@ float4 RoomPS(RoomV i) : SV_Target
     float3 c;
     if (i.normal.y > 0.5)
     {
-        c = WallTheme < 0.5 ? Thrown(p) : Pic.Sample(Smooth, uv).rgb;
+        c = WallTheme < 0.5 ? Sheet(p) : Pic.Sample(Smooth, uv).rgb;
         c *= Corner(Room.x - abs(p.x)) * Corner(p.z + Room.y) * lerp(1, Corner(Room.y - p.z), 0.3);
         float r = length(p.xz / Room);
         c *= 1.03 - 0.16 * smoothstep(0.5, 1.45, r);
@@ -114,9 +118,9 @@ float4 RoomPS(RoomV i) : SV_Target
     }
     else if (WallTheme < 0.5)
     {
-        // Only light and shadow tell the wall from the floor: the picture goes on across the corner.
+        // The picture goes on across the corners.
         float side = abs(i.normal.z) > 0.5 ? Room.x - abs(p.x) : p.z + Room.y;
-        c = Thrown(p) * (abs(i.normal.x) > 0.5 ? 0.80 : 0.90) * Corner(p.y) * Corner(side) * lerp(0.6, 1, Lit(p, i.normal, i.pos.xy));
+        c = Sheet(p) * (abs(i.normal.x) > 0.5 ? 0.80 : 0.90) * Corner(p.y) * Corner(side) * lerp(0.6, 1, Lit(p, i.normal, i.pos.xy));
         c += Seam(p.y) + Seam(side) * 0.6;
     }
     else

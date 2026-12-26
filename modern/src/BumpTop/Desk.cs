@@ -102,7 +102,8 @@ sealed class Desk(Renderer gpu, Loader loader, float dpi)
     Vector3 _awayGoal, _awaySpeed;
     float _top, _topSpeed, _foot = -1;
     public Matrix4x4 ViewProj { get; private set; } = Matrix4x4.Identity;
-    Matrix4x4 _back = Matrix4x4.Identity, _home = Matrix4x4.Identity;
+    Matrix4x4 _back = Matrix4x4.Identity;
+    float _reach;
     Vector3 _forward, _up;
 
     /// <summary>Fits the room to the window; <paramref name="foot"/> is what the taskbar covers at the bottom, in pixels.</summary>
@@ -129,7 +130,9 @@ sealed class Desk(Renderer gpu, Loader loader, float dpi)
         Eye = new Vector3(0, 0, Physics.Room.Y) - _forward * far - _up * (_foot * far * tan) + _eyeAway;
         var lens = Matrix4x4.CreatePerspectiveFieldOfView(Fov, aspect, 1, 140);
         ViewProj = Matrix4x4.CreateLookAt(Eye, Eye + _forward, _up) * lens;
-        _home = Matrix4x4.CreateLookAt(Eye - _eyeAway, Eye - _eyeAway + _forward, _up) * lens;
+        // Where the top of the screen meets the back wall, from the camera's own place; from above that is the floor's edge.
+        Vector3 home = Eye - _eyeAway, top = _forward + _up * tan;
+        _reach = MathF.Max(0, home.Y - top.Y / top.Z * (home.Z + Physics.Room.Y));
         Matrix4x4.Invert(ViewProj, out _back);
     }
 
@@ -578,7 +581,7 @@ sealed class Desk(Renderer gpu, Loader loader, float dpi)
         }
         gpu.Render(new View
         {
-            ViewProj = ViewProj, Home = _home, Eye = Eye, Dim = Dim, WallTheme = Walls, Room = Physics.Room, Accent = Accent,
+            ViewProj = ViewProj, Reach = _reach, Eye = Eye, Dim = Dim, WallTheme = Walls, Room = Physics.Room, Accent = Accent,
         }, _room, _front, overlay);
     }
 
@@ -776,6 +779,7 @@ sealed class Desk(Renderer gpu, Loader loader, float dpi)
             else if (i.Kind == Kind.Note && (i.Text != x.Text || i.Colour != x.Colour)) { (i.Text, i.Colour) = (x.Text ?? "", x.Colour); PaintNote(i); }
         }
 
+        foreach (var i in Items) if (saved.TryGetValue(i.Id, out var x)) i.Scale = Math.Clamp(x.Scale, 0.4f, 8);
         var piled = s.Piles.SelectMany(p => p.Items).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var p in Piles.Where(p => p.Folder is null).ToList())
         {
@@ -787,7 +791,6 @@ sealed class Desk(Renderer gpu, Loader loader, float dpi)
         foreach (var i in Items.Where(i => i.Pile is null && !i.Away).ToList())
         {
             if (!saved.TryGetValue(i.Id, out var x) || piled.Contains(i.Id)) continue;
-            i.Scale = Math.Clamp(x.Scale, 0.4f, 8);
             var q = Quaternion.Normalize(new(x.Q[0], x.Q[1], x.Q[2], x.Q[3]));
             if (x.Pinned) { i.PinQ = q; Pin(i, V(x.At), Vector3.Transform(Vector3.UnitY, q)); }
             else Free(i, V(x.At), q, fly: true);

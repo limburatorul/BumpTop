@@ -46,8 +46,8 @@ struct Drawn
 struct View
 {
     public Matrix4x4 ViewProj;
-    /// <summary>The camera at its own place, whatever the wheel did: from there the wallpaper is thrown on the room.</summary>
-    public Matrix4x4 Home;
+    /// <summary>How far up the walls the wallpaper goes: as much of the back wall as is seen.</summary>
+    public float Reach;
     public Vector3 Eye;
     public float Dim;
     public int WallTheme;
@@ -68,11 +68,12 @@ sealed class Renderer : IDisposable
     [StructLayout(LayoutKind.Sequential)]
     struct FrameData
     {
-        public Matrix4x4 VP, LVP, Home;
+        public Matrix4x4 VP, LVP;
         public Vector3 Cam; public float Dim;
         public Vector3 Light; public float WallTheme;
         public Vector2 Screen, Room;
         public Vector3 Accent; public float WallH;
+        public float Reach; public Vector3 Unused;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -288,9 +289,9 @@ sealed class Renderer : IDisposable
         var lightView = Matrix4x4.CreateLookAt(-Light * 40, Vector3.Zero, new Vector3(0, 0, -1));
         var frame = new FrameData
         {
-            VP = view.ViewProj, LVP = lightView * Matrix4x4.CreateOrthographic(reach * 2, reach * 2, 1, 80), Home = view.Home,
+            VP = view.ViewProj, LVP = lightView * Matrix4x4.CreateOrthographic(reach * 2, reach * 2, 1, 80),
             Cam = view.Eye, Dim = view.Dim, Light = Light, WallTheme = view.WallTheme,
-            Screen = new(Width, Height), Room = view.Room, Accent = view.Accent, WallH = WallHeight,
+            Screen = new(Width, Height), Room = view.Room, Accent = view.Accent, WallH = WallHeight, Reach = view.Reach,
         };
         Set(_frame, frame);
         foreach (int slot in new[] { 0, 1 })
