@@ -56,7 +56,7 @@ sealed partial class RoomWindow
         Wake();
         _mouse = at;
         if (_help) { _help = false; return; }
-        if (_menu is not null) { if (button == MouseButtons.Left) MenuUp(at, true); else _menu = null; return; }
+        if (_menu is not null) { if (button == MouseButtons.Left) MenuUp(at, true); else NoMenu(); return; }
         if (_drag != Drag.None) return;
         if (button == MouseButtons.Left && FoldHit(at) is { } fan) { Fan(fan, false); return; }
         _pressed = _desk.Pick(at);
@@ -104,6 +104,7 @@ sealed partial class RoomWindow
         // a click
         if (_pressed is null) { _desk.CloseFront(); _clicked = null; return; }
         if (!Mods.HasFlag(Keys.Control)) Select(Whole(_pressed));
+        if (_pressed.Kind == Kind.Widget && !Mods.HasFlag(Keys.Control) && Tap(_pressed)) { _clicked = null; return; }
         bool twice = _clicked == _pressed && Stopwatch.GetElapsedTime(_clickAt).TotalMilliseconds < SystemInformation.DoubleClickTime;
         (_clicked, _clickAt) = (twice ? null : _pressed, Stopwatch.GetTimestamp());
         if (twice) Open(_pressed);
@@ -125,6 +126,7 @@ sealed partial class RoomWindow
             if (!Chosen.Any() && !ChosenPiles.Any()) Select(_desk.Hovered);
             Grow(MathF.Pow(1.12f, notches));
         }
+        else if (_desk.Pick(_mouse) is { Kind: Kind.Widget, Name: "Volume" } knob) TurnVolume(knob, notches);
         else if (_desk.Pick(_mouse) is { Pile: { } pile } && !pile.Fanned) _desk.Leaf(pile, notches < 0 ? 1 : -1);
         else _desk.Zoom(_mouse, notches);
     }
@@ -170,6 +172,7 @@ sealed partial class RoomWindow
 
         var under = _wall is null && !shove ? _desk.Pick(_mouse, i => held.Contains(i) || i.Pile is { } p && held.Contains(p)) : null;
         Solid? target = under is null ? null : under.Pile is { } pile ? pile : under;
+        if (target is not Item { Id: Shell.RecycleBin } && _held.All(h => h.Thing is Item { Stacks: false })) target = null;      // a frame or a widget goes into nothing, it lies on it
         bool onto = target is Pile || target is Item { Kind: Kind.Folder } or Item { Id: Shell.RecycleBin };
         if (target != _target) (_target, _targetSince) = (target, Stopwatch.GetTimestamp());
         // held over a plain icon for a moment, the two become a pile
@@ -224,9 +227,9 @@ sealed partial class RoomWindow
             case Item { Kind: Kind.Folder } folder: MoveInto(folder.Id, items); break;
             case Pile pile:
                 foreach (var p in things.OfType<Pile>().ToList()) Dissolve(p);
-                _desk.AddTo(pile, items.Where(i => i.Kind != Kind.Frame));
+                _desk.AddTo(pile, items.Where(i => i.Stacks));
                 break;
-            case Item on when _makesPile: _desk.MakePile([on, .. items.Where(i => i.Kind != Kind.Frame)], "", on.Is); break;
+            case Item on when _makesPile: _desk.MakePile([on, .. items.Where(i => i.Stacks)], "", on.Is); break;
             default:
                 // out of a folder's pile onto the floor: the file moves to the desktop
                 var out_ = items.Where(i => i.Source.Length > 0 && i.Pile is null).ToList();
@@ -372,7 +375,7 @@ sealed partial class RoomWindow
         if (_help) { _help = false; _letter = true; return; }
         if (key == Keys.Escape)
         {
-            if (_menu is not null) _menu = null;
+            if (_menu is not null) NoMenu();
             else if (_drag != Drag.None) { bool put = _drag == Drag.Things; Release(false); _lasso.Clear(); if (put) Undo(); }
             else if (_desk.Search.Length > 0) _desk.Search = "";
             else if (_desk.Front is not null) _desk.CloseFront();
@@ -476,6 +479,7 @@ sealed partial class RoomWindow
         if (i.Pile is { Fanned: false } pile && _desk.Front is null) { _desk.Open(pile); return; }
         if (i.Kind == Kind.Note) { EditNote(i); return; }
         if (i.Kind == Kind.Frame) { _desk.Look(i); return; }
+        if (i.Kind == Kind.Widget) { OpenWidget(i); return; }
         if (i.Body is not null && !_desk.Calm) _desk.Physics.Push(i, new(0, 13, 0), new(0, 0.6f, 0));
         if (_script is null) Shell.Open(i.Id);
     }
@@ -508,19 +512,29 @@ sealed partial class RoomWindow
     /// <summary>Lays things out in rows, left to right and top to bottom, by name.</summary>
     void Tidy(List<Item> items, bool here)
     {
-        items = [.. items.Where(i => i.Pile is null && !i.Away && !i.Pinned).OrderBy(i => i.Kind != Kind.Folder).ThenBy(i => i.Name, StringComparer.CurrentCultureIgnoreCase)];
+        items = [.. items.Where(i => i.Pile is null && !i.Away && !i.Pinned && i.Kind != Kind.Widget).OrderBy(i => i.Kind != Kind.Folder).ThenBy(i => i.Name, StringComparer.CurrentCultureIgnoreCase)];
         if (items.Count == 0) return;
         var room = _desk.Physics.Room;
         float size = items.Max(i => MathF.Max(_desk.Half(i, i.Scale).X, _desk.Half(i, i.Scale).Z)) * 2;
         float cell = MathF.Max(size * 1.18f, _desk.Unit * 1.6f);
         int across = here ? (int)MathF.Ceiling(MathF.Sqrt(items.Count * 1.4f)) : Math.Max(1, (int)((room.X * 2 - 1) / cell));
         int rows = (items.Count + across - 1) / across;
-        float deep = MathF.Min(cell * 1.12f, (room.Y * 2 - 1) / rows);
-        var start = here ? items.Aggregate(Vector3.Zero, (s, i) => s + i.At) / items.Count - new Vector3((across - 1) / 2f * cell, 0, (rows - 1) / 2f * deep) : new Vector3(-room.X + 0.5f + cell / 2, 0, -room.Y + 0.4f + deep / 2);
-        start.X = Math.Clamp(start.X, -room.X + cell / 2, MathF.Max(-room.X + cell / 2, room.X - cell * (across - 0.5f)));
-        start.Z = Math.Clamp(start.Z, -room.Y + deep / 2, MathF.Max(-room.Y + deep / 2, room.Y - deep * (rows - 0.5f)));
-        for (int n = 0; n < items.Count; n++)
-            _desk.Free(items[n], start + new Vector3(n % across * cell, 0.1f, n / across * deep), Quaternion.Identity, fly: true);
+        // the widgets stay where they are, and the rows go round them
+        var widgets = here ? [] : _desk.Items.Where(i => i.Kind == Kind.Widget && !i.Pinned && i.Body is not null).ToList();
+        var spots = Spots(rows);
+        for (int more = rows; spots.Count < items.Count && more < rows * 4; more++) spots = Spots(more);
+        if (spots.Count < items.Count) { widgets = []; spots = Spots(rows); }
+        for (int n = 0; n < items.Count; n++) _desk.Free(items[n], spots[n], Quaternion.Identity, fly: true);
+
+        List<Vector3> Spots(int rows)
+        {
+            float deep = MathF.Min(cell * 1.12f, (room.Y * 2 - 1) / rows);
+            var start = here ? items.Aggregate(Vector3.Zero, (s, i) => s + i.At) / items.Count - new Vector3((across - 1) / 2f * cell, 0, (rows - 1) / 2f * deep) : new Vector3(-room.X + 0.5f + cell / 2, 0, -room.Y + 0.4f + deep / 2);
+            start.X = Math.Clamp(start.X, -room.X + cell / 2, MathF.Max(-room.X + cell / 2, room.X - cell * (across - 0.5f)));
+            start.Z = Math.Clamp(start.Z, -room.Y + deep / 2, MathF.Max(-room.Y + deep / 2, room.Y - deep * (rows - 0.5f)));
+            return [.. Enumerable.Range(0, across * rows).Select(n => start + new Vector3(n % across * cell, 0.1f, n / across * deep))
+                .Where(p => !widgets.Any(w => MathF.Abs(w.Is.X - p.X) < w.BodyHalf.X + size / 2 && MathF.Abs(w.Is.Z - p.Z) < w.BodyHalf.Z + size / 2))];
+        }
     }
 
     static string TypeOf(Item i) => i.Kind == Kind.Folder ? "Folders" : Path.GetExtension(i.Id).ToLowerInvariant() switch
@@ -561,9 +575,7 @@ sealed partial class RoomWindow
             _ => pile.Items.OrderByDescending(i => i.Name, StringComparer.CurrentCultureIgnoreCase),
         };
         var list = sorted.ToList();
-        pile.Items.Clear();
-        pile.Items.AddRange(list);
-        foreach (var i in list) i.Flying = true;
+        _desk.Sort(pile, list);
     }
 
     void NewNote(Vector3 at, string text = "")
@@ -647,7 +659,7 @@ sealed partial class RoomWindow
                 Grow(0);
                 Select(null);
                 break;
-            case "Make pile": Remember(); foreach (var p in ChosenPiles.ToList()) if (p.Folder is null) { foreach (var i in p.Items) i.Selected = true; } _desk.MakePile(Chosen.Where(i => i.Kind != Kind.Frame && i.Source == "").ToList(), ""); break;
+            case "Make pile": Remember(); foreach (var p in ChosenPiles.ToList()) if (p.Folder is null) { foreach (var i in p.Items) i.Selected = true; } _desk.MakePile(Chosen.Where(i => i.Stacks && i.Source == "").ToList(), ""); break;
             case "Tidy": Remember(); Tidy([.. Chosen], true); break;
             case "Tidy up": Remember(); Tidy([.. _desk.Items], false); break;
             case "Spread": _desk.Open(pile!); break;
@@ -671,7 +683,10 @@ sealed partial class RoomWindow
             case "Settings": ShowSettings(); break;
             case "Pin colour": if (item is { Kind: Kind.Note }) { Remember(); item.Colour = (item.Colour + 1) % Desk.NoteColours.Length; _desk.PaintNote(item); } break;
             case "More": WindowsMenu(); break;
-            default: throw new InvalidOperationException("no such command: " + what);
+            default:
+                if (_desk.Widgets.Of(what) is null) throw new InvalidOperationException("no such command: " + what);
+                NewWidget(what, floor);
+                break;
         }
     }
 
@@ -762,12 +777,12 @@ sealed partial class RoomWindow
     }
 
     /// <summary>A small text box over the room; Enter or a click elsewhere takes what is written, Esc leaves things as they were.</summary>
-    void Ask(Rectangle where, string text, bool lines, Vector3? paper, Action<string> done)
+    void Ask(Rectangle where, string text, bool lines, Vector3? paper, Action<string> done, bool secret = false)
     {
         var box = new TextBox
         {
             Text = text, Multiline = lines, Dock = DockStyle.Fill, BorderStyle = System.Windows.Forms.BorderStyle.None,
-            Font = new Font(lines ? "Segoe Print" : "Segoe UI", lines ? 13 : 10.5f), AccessibleName = lines ? "Note" : "Name",
+            Font = new Font(lines ? "Segoe Print" : "Segoe UI", lines ? 13 : 10.5f), AccessibleName = lines ? "Note" : secret ? "Key" : "Name", UseSystemPasswordChar = secret,
             BackColor = paper is { } c ? System.Drawing.Color.FromArgb((int)(c.X * 255), (int)(c.Y * 255), (int)(c.Z * 255)) : System.Drawing.Color.White,
             ForeColor = System.Drawing.Color.FromArgb(28, 26, 20),
         };
@@ -820,9 +835,11 @@ sealed partial class RoomWindow
             Item { Pile.Fanned: true } when _desk.Front is null => [OpenIt, LookAt, new("Fan in", "\uE8C6", "Fan in"), DeleteIt, More, RenameIt],
             Item { Kind: Kind.Note } => [new("Write", "\uE70F", "Open"), new("Colour", "\uE790", "Pin colour"), BiggerIt, DeleteIt, SmallerIt],
             Item { Kind: Kind.Frame } => [LookAt, BiggerIt, DeleteIt, SmallerIt],
+            Item { Kind: Kind.Widget } w => [new(_desk.Widgets.Of(w.Name)!.Opens, "\uE70F", "Open"), LookAt, BiggerIt, DeleteIt, SmallerIt],
             Item { Kind: Kind.Folder } => [OpenIt, new("As a pile", "\uE8B9", "As a pile"), BiggerIt, DeleteIt, More, RenameIt, SmallerIt],
             Item => [OpenIt, LookAt, BiggerIt, DeleteIt, More, RenameIt, SmallerIt],
             _ => [new("New", "\uE710", "", [new("Folder", "\uE8F4", "Folder"), new("Note", "\uE70B", "Note"), new("Photo frame", "\uE8B9", "Photo frame")]),
+                  new("Widgets", "\uF246", "", [.. WidgetArt.Groups.Select(g => new Entry(g.Name, g.Glyph, "", [.. _desk.Widgets.All.Where(w => w.Group == g.Name).Select(w => new Entry(w.Name, w.Glyph, w.Name))]))]),
                   new("Stack", "\uE81E", "", [new("By type", "\uE8FD", "By type"), new("By date", "\uE787", "By date"), new("Tidy up", "\uF0E2", "Tidy up"), new("Normal size", "\uE9A6", "Normal size")]),
                   new("Room", "\uE790", "", [new("Wallpaper", "\uE91B", "Wallpaper"), new("Dark", "\uE708", "Dark"), new("Light", "\uE706", "Light"), new(_desk.TopView ? "At an angle" : "From above", "\uE8B0", "From above")]),
                   More, new("Settings", "\uE713", "Settings"), new("Help", "\uE897", "Help"), new("Undo", "\uE7A7", "Undo")],
@@ -846,16 +863,27 @@ sealed partial class RoomWindow
     IEnumerable<Pile> Fans => _desk.Front is null ? _desk.Piles.Where(p => p.Fanned && p.Items.Count > 0) : [];
     Pile? FoldHit(Vector2 at) => Fans.FirstOrDefault(p => Vector2.Distance(FoldAt(p), at) < FoldSize * 1.25f);
 
-    float Outer => 128 * _dpi;
-    float Inner => 42 * _dpi;
+    /// <summary>The ring grows with what is on it, so that the names still have room.</summary>
+    float Ring(int entries) => MathF.Max(1, entries / 8f) * _dpi;
+    float Outer => 128 * Ring(_menu?.Entries.Length ?? 0);
+    float Inner => 42 * Ring(_menu?.Entries.Length ?? 0);
 
     void OpenMenu(Vector2 at, Solid? thing)
     {
         _menuAt = at;
-        float edge = Outer + 8 * _dpi;
         var entries = EntriesFor(thing);
-        _menu = new() { Entries = entries, Root = entries, Opened = at, At = new(Math.Clamp(at.X, edge, MathF.Max(edge, _gpu.Width - edge)), Math.Clamp(at.Y, edge, MathF.Max(edge, _gpu.Height - edge))) };
+        _menu = new() { Entries = entries, Root = entries, Opened = at, At = at };
+        OnTheScreen();
         _desk.Hovered = null;
+    }
+
+    /// <summary>Closed with nothing chosen: what comes next is about where the mouse is, not where the menu was.</summary>
+    void NoMenu() => (_menu, _menuAt) = (null, null);
+
+    void OnTheScreen()
+    {
+        float edge = Outer + 8 * _dpi;
+        _menu!.At = new(Math.Clamp(_menu.At.X, edge, MathF.Max(edge, _gpu.Width - edge)), Math.Clamp(_menu.At.Y, edge, MathF.Max(edge, _gpu.Height - edge)));
     }
 
     int MenuHit(Vector2 p)
@@ -879,12 +907,12 @@ sealed partial class RoomWindow
     {
         if (!click && !_menu!.Moved) return;
         int hit = MenuHit(p);
-        if (click && Vector2.Distance(p, _menu!.At) > Outer * 1.05f) { _menu = null; return; }
-        if (hit < 0) { if (_menu!.Entries != _menu.Root) SubMenu(_menu.Root); else if (click) _menu = null; return; }
+        if (click && Vector2.Distance(p, _menu!.At) > Outer * 1.05f) { NoMenu(); return; }
+        if (hit < 0) { if (_menu!.Entries != _menu.Root) SubMenu(_menu.Root); else if (click) NoMenu(); return; }
         Pick(_menu!.Entries[hit]);
     }
 
-    void SubMenu(Entry[] entries) { _menu!.Entries = entries; (_menu.Over, _menu.Shown, _menu.Moved, _menu.Opened) = (-1, 0.75f, false, _mouse); }
+    void SubMenu(Entry[] entries) { _menu!.Entries = entries; (_menu.Over, _menu.Shown, _menu.Moved, _menu.Opened) = (-1, 0.75f, false, _mouse); OnTheScreen(); }
 
     void Pick(Entry e)
     {
@@ -925,7 +953,7 @@ sealed partial class RoomWindow
 
     static readonly Color4 Panel = new(0.075f, 0.082f, 0.098f, 0.94f), Line = new(1, 1, 1, 0.10f), White = new(1, 1, 1, 1), Soft = new(1, 1, 1, 0.66f);
     static readonly Color4 Blue = new(0.18f, 0.55f, 0.98f, 1);
-    static readonly string IconFont = FontFamily.Families.Any(f => f.Name == "Segoe Fluent Icons") ? "Segoe Fluent Icons" : "Segoe MDL2 Assets";
+    public static readonly string IconFont = FontFamily.Families.Any(f => f.Name == "Segoe Fluent Icons") ? "Segoe Fluent Icons" : "Segoe MDL2 Assets";
 
     ID2D1SolidColorBrush Ink(Color4 c, float alpha = 1) { _gpu.Ink.Color = new Color4(c.R, c.G, c.B, c.A * alpha); return _gpu.Ink; }
 
@@ -1034,7 +1062,7 @@ sealed partial class RoomWindow
         ("Double-click a pile", "Spread it out"),
         ("Wheel over a pile", "Leaf through it"),
         ("Wheel elsewhere", "Move closer, or back"),
-        ("Right button", "The menu: hold, flick towards an entry, let go"),
+        ("Right button", "The menu, widgets too: hold, flick towards an entry, let go"),
         ("Just type", "Find things by name"),
         ("Space", "Look closely at what is selected"),
         ("Ctrl + wheel", "Make it bigger or smaller"),

@@ -85,6 +85,7 @@ sealed partial class RoomWindow : Form
         WatchAsked();
         Scan(first: true);
         WatchUpdates();
+        WatchWidgets();
 
         Application.Idle += (_, _) => { while (_awake && !Shell.PeekMessage(out Message _, IntPtr.Zero, 0, 0, 0)) Frame(); };
         // a menu's or a drag's own loop never goes idle: this keeps the room moving meanwhile
@@ -268,7 +269,7 @@ sealed partial class RoomWindow : Form
         _gpu.FloorVideo?.Dispose(); _gpu.WallVideo?.Dispose();
         (_gpu.FloorVideo, _gpu.WallVideo) = (null, null);
         if (_ready) Save();
-        _slow.Stop(); _fast.Stop(); _hourly.Stop();
+        _slow.Stop(); _fast.Stop(); _hourly.Stop(); _tick.Stop();
         _awake = false;
         SystemEvents.UserPreferenceChanged -= PreferenceChanged;
         SystemEvents.DisplaySettingsChanged -= DisplayChanged;
@@ -296,6 +297,7 @@ sealed partial class RoomWindow : Form
         HoldOn(dt);
         VideosMove();
         bool busy = _desk.Advance(dt) | OverlayMoves(dt);
+        if (_track is not null) _desk.Track(_track, dt);
         _desk.Render(DrawOverlay);
         double took = Stopwatch.GetElapsedTime(_last).TotalMilliseconds;
         (_frames, _spent, _worst) = (_frames + 1, _spent + took, Math.Max(_worst, took));
@@ -311,6 +313,7 @@ sealed partial class RoomWindow : Form
     }
 
     string? _shot;
+    StreamWriter? _track;
 
     void Play(float dt)
     {
@@ -328,10 +331,12 @@ sealed partial class RoomWindow : Form
             case "type": foreach (char c in line[5..]) Typed(c); break;
             case "mods": _script.Mods = Enum.Parse<Keys>(p[1]); break;
             case "do": Do(line[3..]); break;
-            case "answer": _answer = line[7..]; break;
+            case "answer": _answer = line[7..].Replace("\\n", "\n"); break;
             case "shot": _shot = p[1]; break;
             case "dump": File.WriteAllText(p[1], Dump()); break;
-            case "quit": Close(); break;
+            case "sales": var till = _desk.Items.Last(i => i.Name == "Paddle"); (till.Answer, till.Answers) = (SalesFrom(p[1]), till.Answers + 1); Refresh(till); break;
+            case "track": _track = new(p[1]); break;
+            case "quit": _track?.Dispose(); Close(); break;
             default: throw new InvalidOperationException("script: " + line);
         }
     }
@@ -467,7 +472,7 @@ sealed partial class RoomWindow : Form
                 i.At = at with { Y = first ? 4 + arrived.Count % 7 * 0.6f : 3 };
                 _desk.Free(i, at with { Y = 0.2f }, Quaternion.Identity, fly: true);
             }
-            else i.At = pile.Is + new Vector3(0, 3, 0);
+            else i.At = pile.Is + new Vector3(0, 3 + arrived.Count * 0.2f, 0);
             _desk.LoadPicture(i);
         }
         if (pile is not null) _desk.AddTo(pile, _desk.Items.Where(i => i.Source == source && i.Pile is null && !i.Held).ToList());

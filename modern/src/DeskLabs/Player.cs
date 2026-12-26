@@ -1,0 +1,130 @@
+using System.Runtime.InteropServices;
+using Windows.Media.Control;
+using Session = Windows.Media.Control.GlobalSystemMediaTransportControlsSession;
+
+namespace DeskLabs;
+
+/// <summary>
+/// What plays now, as Windows itself knows it from the players and browsers (the volume keys' little window shows the same),
+/// and its buttons. Asked once a second while a widget shows it.
+/// </summary>
+sealed class Player
+{
+    public sealed record Track(string Title, string Artist, bool Playing, TimeSpan At, TimeSpan Long);
+    public Track? Now;
+    public Pixels? Cover;
+    /// <summary>Goes up with every other cover.</summary>
+    public int Covers;
+
+    GlobalSystemMediaTransportControlsSessionManager? _windows;
+    Session? _session;
+    string _cover = "";
+    int _tries;
+
+    public async Task Read()
+    {
+        try
+        {
+            _windows ??= await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
+            _session = _windows.GetCurrentSession();
+            if (_session is null) { Now = null; Show("", null); return; }
+            var what = await _session.TryGetMediaPropertiesAsync();
+            var (state, time) = (_session.GetPlaybackInfo(), _session.GetTimelineProperties());
+            bool playing = state.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+            TimeSpan whole = time.EndTime - time.StartTime, at = time.Position - time.StartTime;
+            if (playing && time.LastUpdatedTime.Year > 2000) at += DateTimeOffset.Now - time.LastUpdatedTime;       // players say where they are only now and then
+            Now = new(what.Title ?? "", what.Artist ?? "", playing, whole <= TimeSpan.Zero ? TimeSpan.Zero : at < TimeSpan.Zero ? TimeSpan.Zero : at > whole ? whole : at, whole);
+            string track = $"{_session.SourceAppUserModelId}\n{what.Title}\n{what.Artist}";
+            if (track != _cover) _tries = 0;
+            // a new track's cover often comes a little after its name
+            if (track == _cover && (Cover is not null || ++_tries > 4)) return;
+            Show(track, what.Thumbnail is { } picture ? await Picture(picture) : null);
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or IOException or UnauthorizedAccessException) { (_windows, _session, Now) = (null, null, null); }      // the player closed while it was asked, or Windows has no such service
+    }
+
+    void Show(string track, Pixels? cover)
+    {
+        if (track != _cover || cover is not null) Covers++;
+        (_cover, Cover) = (track, cover);
+    }
+
+    static async Task<Pixels?> Picture(Windows.Storage.Streams.IRandomAccessStreamReference from)
+    {
+        using var stream = await from.OpenReadAsync();
+        if (stream.Size is 0 or > 16 << 20) return null;
+        using var bytes = new MemoryStream();
+        await stream.AsStreamForRead().CopyToAsync(bytes);
+        try
+        {
+            using var whole = new Bitmap(bytes);
+            int side = Math.Min(whole.Width, whole.Height), size = Math.Min(side, 512);
+            using var square = new Bitmap(size, size, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+            using (var g = Graphics.FromImage(square))
+            {
+                g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                g.DrawImage(whole, new Rectangle(0, 0, size, size), new Rectangle((whole.Width - side) / 2, (whole.Height - side) / 2, side, side), GraphicsUnit.Pixel);
+            }
+            return Shell.Read(square);
+        }
+        catch (Exception ex) when (ex is ArgumentException or ExternalException or OutOfMemoryException) { return null; }        // GDI+'s ways of saying it is no picture
+    }
+
+    public async Task Press(Func<Session, Windows.Foundation.IAsyncOperation<bool>> button)
+    {
+        try { if (_session is not null) await button(_session); }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException) { }     // closed meanwhile
+    }
+}
+
+/// <summary>The volume of what Windows plays sound through now.</summary>
+static class Volume
+{
+    /// <summary>From 0 to 1; null when the PC has nothing to play sound through.</summary>
+    public static (float Level, bool Muted)? Read() => Use(v => { v.GetMasterVolumeLevelScalar(out float level); v.GetMute(out bool muted); return ((float, bool)?)(level, muted); });
+
+    public static void Set(float level) => Use(v => { var no = Guid.Empty; v.SetMasterVolumeLevelScalar(Math.Clamp(level, 0, 1), ref no); if (level > 0) v.SetMute(false, ref no); return true; });
+    public static void Mute(bool on) => Use(v => { var no = Guid.Empty; v.SetMute(on, ref no); return true; });
+
+    static T? Use<T>(Func<IAudioEndpointVolume, T> what)
+    {
+        try
+        {
+            var all = (IMMDeviceEnumerator)new MMDeviceEnumerator();
+            var id = typeof(IAudioEndpointVolume).GUID;
+            if (all.GetDefaultAudioEndpoint(0, 1, out var speakers) != 0 || speakers.Activate(ref id, 23, IntPtr.Zero, out object volume) != 0) return default;
+            return what((IAudioEndpointVolume)volume);
+        }
+        catch (COMException) { return default; }     // unplugged just now
+    }
+
+    [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class MMDeviceEnumerator;
+
+    [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IMMDeviceEnumerator
+    {
+        void EnumAudioEndpoints();
+        [PreserveSig] int GetDefaultAudioEndpoint(int flow, int role, out IMMDevice device);
+    }
+
+    [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IMMDevice { [PreserveSig] int Activate(ref Guid id, int context, IntPtr parameters, [MarshalAs(UnmanagedType.IUnknown)] out object what); }
+
+    [ComImport, Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IAudioEndpointVolume
+    {
+        void RegisterControlChangeNotify();
+        void UnregisterControlChangeNotify();
+        void GetChannelCount();
+        void SetMasterVolumeLevel();
+        void SetMasterVolumeLevelScalar(float level, ref Guid context);
+        void GetMasterVolumeLevel();
+        void GetMasterVolumeLevelScalar(out float level);
+        void SetChannelVolumeLevel();
+        void SetChannelVolumeLevelScalar();
+        void GetChannelVolumeLevel();
+        void GetChannelVolumeLevelScalar();
+        void SetMute([MarshalAs(UnmanagedType.Bool)] bool mute, ref Guid context);
+        void GetMute([MarshalAs(UnmanagedType.Bool)] out bool mute);
+    }
+}

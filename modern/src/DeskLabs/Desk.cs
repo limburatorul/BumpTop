@@ -4,9 +4,9 @@ using Vortice.Mathematics;
 
 namespace DeskLabs;
 
-enum Kind { File, Folder, Note, Frame }
+enum Kind { File, Folder, Note, Frame, Widget }
 
-/// <summary>An icon, photo, page, note or photo frame in the room.</summary>
+/// <summary>An icon, photo, page, note, photo frame or widget in the room.</summary>
 sealed class Item : Solid
 {
     public required string Id;
@@ -40,11 +40,38 @@ sealed class Item : Solid
     public string[] Pictures = [];
     public int PictureAt;
 
+    // a widget: Name says which, Text what was chosen for it (a place, a date, a list, minutes); the rest is gone when the room closes
+    // ponytail: a running timer too; keep Until in the layout if one is ever missed over a restart
+    public string Shown = "\0";
+    /// <summary>The calendar's month, counted from this one.</summary>
+    public int Page;
+    public const int MostMinutes = 600;
+    public int Minutes => int.TryParse(Text, out int m) ? Math.Clamp(m, 1, MostMinutes) : 25;
+    /// <summary>When a running timer ends; what a stopped one has left, all of it when null.</summary>
+    public DateTime? Until;
+    public TimeSpan? Rest;
+    /// <summary>A stopwatch: since when it runs, and what it had before that.</summary>
+    public DateTime? Since;
+    public TimeSpan Ran => (Rest ?? TimeSpan.Zero) + (Since is { } from ? DateTime.UtcNow - from : TimeSpan.Zero);
+    public TimeSpan Left => Until is { } end ? end - DateTime.UtcNow : Rest ?? TimeSpan.FromMinutes(Minutes);
+    /// <summary>The last answer from the internet (a Forecast, a Rate...), what went wrong since, and when it is asked again.</summary>
+    public object? Answer;
+    public string? Trouble;
+    public long AskNext;
+    public int Answers;
+
     // where it is drawn; flying there on a spring unless its body carries it
     public Vector3 At, Speed;
     public Quaternion Turn = Quaternion.Identity;
     public float Size, SizeSpeed, Fade, LabelAlpha;
     public bool Flying = true;
+    /// <summary>It has somewhere to go: the way there is chosen at the next frame, together with all the others'.</summary>
+    public bool Hops;
+    public Hop? Hop;
+    /// <summary>A place in the air to go by first.</summary>
+    public Vector3? Via;
+    /// <summary>Seconds until it follows the one before it.</summary>
+    public float Wait;
     /// <summary>From it to where it will land, and how it will lie there: for what the hand has taken up (<see cref="Lift"/> 1).</summary>
     public Vector3 Cast;
     public Quaternion CastQ = Quaternion.Identity;
@@ -52,6 +79,31 @@ sealed class Item : Solid
 
     public bool IsFile => Kind is Kind.File or Kind.Folder;
     public bool Real => IsFile && !Id.StartsWith("::");
+    /// <summary>Goes into piles. A photo frame or a widget would only be hidden there.</summary>
+    public bool Stacks => Kind is not (Kind.Frame or Kind.Widget);
+}
+
+/// <summary>A way over what lies between: straight up, across at a height of its own, and down.</summary>
+sealed class Hop
+{
+    public const float Long = 0.62f;
+    public Vector3 From, To;
+    public Quaternion FromQ;
+    public float FromSize, Cruise, Wide, Thick, Time;
+    /// <summary>How high it comes to lie when others, flying lower, come down on the same spot.</summary>
+    public float Rest;
+}
+
+/// <summary>One card on its way from the bottom of a pile to its top or back: out at the side, along it, and in again.</summary>
+sealed class Leafing
+{
+    public enum Stage { Rise, Out, Along, In }
+    public required Item Card;
+    public bool Up;
+    public Stage At;
+    public Vector3 Side;
+    /// <summary>How far to the side it is clear of the others; and how high the pile is taken for it to pass over its neighbours.</summary>
+    public float Clear, Lift;
 }
 
 /// <summary>A stack of items that moves as one body. The last is on top.</summary>
@@ -62,6 +114,9 @@ sealed class Pile : Solid
     public string? Folder;
     public readonly List<Item> Items = [];
     public bool Fanned;
+    public Leafing? Leafing;
+    /// <summary>Notches of the wheel that came while a card was still on its way.</summary>
+    public int Owed;
     public Tex? Label;
     public string LabelText = "";
 }
@@ -83,6 +138,7 @@ sealed class Saved
 sealed class Desk(Renderer gpu, Loader loader, float dpi)
 {
     public readonly Physics Physics = new();
+    public readonly WidgetArt Widgets = new(gpu);
     public readonly Dictionary<string, Item> All = new(StringComparer.OrdinalIgnoreCase);
     public readonly List<Pile> Piles = [];
     readonly List<Item> _leaving = [];
@@ -226,7 +282,7 @@ sealed class Desk(Renderer gpu, Loader loader, float dpi)
 
     public Vector3 Half(Item i, float scale)
     {
-        float u = Unit * scale * (i.Kind == Kind.Frame ? 3.2f : i.Kind == Kind.Note ? 1.7f : i.Photo ? 1.35f : 1);
+        float u = Unit * scale * (i.Kind == Kind.Frame ? 3.2f : i.Kind == Kind.Note ? 1.7f : i.Kind == Kind.Widget ? Widgets.Of(i.Name)!.Size : i.Photo ? 1.35f : 1);
         float thick = i.Kind == Kind.Note ? 0.012f : i.Photo || i.Kind == Kind.Frame ? 0.022f : 0.05f;
         return new(i.Shape.X * u / 2, thick * i.Thickness * Unit * MathF.Sqrt(scale), i.Shape.Y * u / 2);
     }
@@ -257,17 +313,19 @@ sealed class Desk(Renderer gpu, Loader loader, float dpi)
         if (i.Pile is { } p) { Rebuild(p); return; }
         if (i.Pinned) { i.PinAt = OnWall(i.PinAt, i, i.PinQ); return; }
         if (i.Body is null) return;
-        bool held = i.Held; var (goal, turn) = (i.Goal, i.GoalQ);
+        bool held = i.Held, ghost = Physics.Ghost(i); var (goal, turn) = (i.Goal, i.GoalQ);
         Physics.Add(i, Half(i, i.Scale), i.Is, i.IsQ, Physics.Velocity(i));
         (i.Held, i.Goal, i.GoalQ) = (held, goal, turn);
+        if (ghost) Physics.MakeGhost(i);
     }
 
     void Rebuild(Pile p)
     {
         var (half, _) = PileShape(p);
-        bool held = p.Held; var (goal, turn) = (p.Goal, p.GoalQ);
+        bool held = p.Held, ghost = Physics.Ghost(p); var (goal, turn) = (p.Goal, p.GoalQ);
         Physics.Add(p, half, p.Is with { Y = p.Body is null ? p.Is.Y : p.Is.Y - p.BodyHalf.Y + half.Y }, p.IsQ, Physics.Velocity(p));
         (p.Held, p.Goal, p.GoalQ) = (held, goal, turn);
+        if (ghost) Physics.MakeGhost(p);
     }
 
     /// <summary>Lets an item go free in the room, falling from where it is seen.</summary>
@@ -276,7 +334,9 @@ sealed class Desk(Renderer gpu, Loader loader, float dpi)
         i.Pinned = false;
         if (i.Pile is { } p) TakeOut(p, i);
         Physics.Add(i, Half(i, i.Scale), at, turn, velocity);
-        i.Flying = fly || Vector3.Distance(i.At, i.Is) > 0.05f;
+        i.Flying = i.Hops = fly || Vector3.Distance(i.At, i.Is) > 0.05f;
+        if (i.Hops && !Calm) Physics.MakeGhost(i);      // until its way is chosen
+        (i.Hop, i.Via) = (null, null);
     }
 
     public void Pin(Item i, Vector3 at, Vector3 facing)
@@ -285,7 +345,8 @@ sealed class Desk(Renderer gpu, Loader loader, float dpi)
         i.Pinned = true;
         i.PinQ = Facing(facing, Vector3.UnitY);
         i.PinAt = OnWall(at, i, i.PinQ);
-        i.Flying = true;
+        i.Flying = i.Hops = true;
+        (i.Hop, i.Via) = (null, null);
     }
 
     // ---------- piles ----------
@@ -300,6 +361,7 @@ sealed class Desk(Renderer gpu, Loader loader, float dpi)
         Piles.Add(pile);
         pile.Is = place with { Y = PileShape(pile).Half.Y + 0.02f };
         Rebuild(pile);
+        if (!Calm) Physics.MakeGhost(pile);
         return pile;
     }
 
@@ -308,6 +370,7 @@ sealed class Desk(Renderer gpu, Loader loader, float dpi)
         if (i.Pile is { } old) TakeOut(old, i);
         Physics.Remove(i);
         (i.Pinned, i.Selected, i.Flying, i.Pile) = (false, false, true, pile);
+        (i.Hops, i.Hop, i.Via, pile.Leafing) = (true, null, null, null);
         pile.Items.Add(i);
     }
 
@@ -320,6 +383,7 @@ sealed class Desk(Renderer gpu, Loader loader, float dpi)
     void TakeOut(Pile pile, Item i)
     {
         pile.Items.Remove(i);
+        pile.Leafing = null;
         i.Pile = null;
         i.Flying = true;
         if (Front?.Pile == pile) Front.Items.Remove(i);
@@ -351,10 +415,8 @@ sealed class Desk(Renderer gpu, Loader loader, float dpi)
         Drop(pile);
         for (int n = 0; n < items.Count; n++)
         {
-            // a sunflower's seeds: the most room for each, whatever their number
-            float r = MathF.Sqrt(n + 0.3f) * Unit * 0.95f, a = n * 2.39996f;
             items[n].Pile = null;
-            Free(items[n], new Vector3(at.X + MathF.Cos(a) * r, 0.4f, at.Z + MathF.Sin(a) * r), Quaternion.Identity, fly: true);
+            Free(items[n], at with { Y = 0.4f } + Seed(n), Quaternion.Identity, fly: true);
         }
     }
 
@@ -369,12 +431,51 @@ sealed class Desk(Renderer gpu, Loader loader, float dpi)
     public void Leaf(Pile pile, int by)
     {
         if (pile.Items.Count < 2) return;
+        if (pile.Leafing is not null) { pile.Owed = Math.Clamp(pile.Owed + by, -pile.Items.Count, pile.Items.Count); return; }
         var i = pile.Items[by > 0 ? ^1 : 0];
         pile.Items.Remove(i);
         pile.Items.Insert(by > 0 ? 0 : pile.Items.Count, i);
-        i.Speed += new Vector3(by > 0 ? 34 : -34, 14, 0) * Unit;
         foreach (var x in pile.Items) x.Flying = true;
+        if (Calm) return;
+
+        // the side with the most room: past the walls it can't go, and over neighbours only with the whole pile taken up
+        var (half, _) = PileShape(pile);
+        var card = Half(i, i.Scale);
+        float room = Unit * 0.12f, foot = pile.Is.Y - pile.BodyHalf.Y;
+        var best = new Leafing { Card = i, Up = by < 0, Lift = float.MaxValue };
+        foreach (var side in new[] { Vector3.UnitX, -Vector3.UnitX, Vector3.UnitZ, -Vector3.UnitZ })
+        {
+            float clear = MathF.Abs(Vector3.Dot(side, half + card)) + room;
+            var along = Vector3.Transform(side, pile.IsQ);
+            var end = pile.Is + along * (clear + room * 2);
+            if (Vector3.Distance(Physics.Inside(end, card) with { Y = 0 }, end with { Y = 0 }) > room) continue;
+            var middle = (pile.Is + end) / 2;
+            var wide = Vector3.Abs(end - pile.Is) / 2 + card;
+            float lift = 0;
+            foreach (var o in Loose)
+                if (o != pile && o.Body is not null && MathF.Abs(o.Is.X - middle.X) < wide.X + o.BodyHalf.X && MathF.Abs(o.Is.Z - middle.Z) < wide.Z + o.BodyHalf.Z) lift = MathF.Max(lift, o.Is.Y + o.BodyHalf.Y - foot + 0.1f);
+            if (lift < best.Lift) (best.Side, best.Clear, best.Lift) = (side, clear, lift);
+        }
+        pile.Leafing = best.Lift < float.MaxValue ? best : null;
     }
+
+    /// <summary>Puts a pile in another order: the cards go up and apart, and come down again one on the other.</summary>
+    public void Sort(Pile pile, List<Item> order)
+    {
+        pile.Items.Clear();
+        pile.Items.AddRange(order);
+        (pile.Leafing, pile.Owed) = (null, 0);
+        float reach = MathF.Sqrt(order.Count) * Unit;
+        var middle = Physics.Inside(pile.Is, new(reach, 0, reach));
+        for (int n = 0; n < order.Count; n++)
+        {
+            order[n].Flying = order[n].Hops = true;
+            if (!pile.Fanned) order[n].Via = Physics.Inside(middle + Seed(n), Half(order[n], order[n].Scale));
+        }
+    }
+
+    /// <summary>A sunflower's seeds: the most room for each, whatever their number.</summary>
+    Vector3 Seed(int n) => new Vector3(MathF.Cos(n * 2.39996f), 0, MathF.Sin(n * 2.39996f)) * MathF.Sqrt(n + 0.3f) * Unit * 0.95f;
 
     // ---------- in front: an open pile, or one thing looked at closely ----------
 
@@ -389,6 +490,7 @@ sealed class Desk(Renderer gpu, Loader loader, float dpi)
         Front = new() { Pile = pile, Items = [.. Enumerable.Reverse(pile.Items)] };
         _wasFront.Clear();
         foreach (var i in Front.Items) { _wasFront.Add(i); i.Flying = true; }
+        Deal(Front.Items);
     }
 
     /// <summary>Brings one item up to the eye; the others of an open pile stay behind it.</summary>
@@ -406,7 +508,14 @@ sealed class Desk(Renderer gpu, Loader loader, float dpi)
         if (Front is null) return;
         if (Front.Big is { } big && Front.Pile is not null) { Front.Big = null; big.Flying = true; return; }
         foreach (var i in _wasFront) i.Flying = true;
+        if (Front.Pile is { } pile) Deal(pile.Items);       // the lowest is the first back
         Front = null;
+    }
+
+    /// <summary>One after the other, as from a hand.</summary>
+    void Deal(IReadOnlyList<Item> items)
+    {
+        if (!Calm) for (int n = 0; n < items.Count; n++) items[n].Wait = n * MathF.Min(0.035f, 0.8f / items.Count);
     }
 
     public (int Columns, float Cell, float Reach) FrontGrid()
@@ -472,6 +581,7 @@ sealed class Desk(Renderer gpu, Loader loader, float dpi)
     /// <summary>Moves everything on by the time passed. True while anything still moves.</summary>
     public bool Advance(float dt)
     {
+        ChooseWays();
         float between = Physics.Advance(dt), quick = Calm ? 6 : 1;
         bool busy = Physics.Moving;
 
@@ -492,11 +602,17 @@ sealed class Desk(Renderer gpu, Loader loader, float dpi)
         foreach (var p in Piles)
         {
             busy |= Ease(ref p.Hover, p == Hovered ? 1 : 0, dt * quick) | Ease(ref p.Glow, p.Selected ? 1 : 0, dt * quick);
+            if (Physics.Ghost(p) && (p.Held || !p.Items.Any(i => i.Hops || i.Hop is not null))) Physics.Arrive(p, p.Is.Y);
             bool moves = p.Was != p.Is || p.Held;
+            if (p.Fanned || Front?.Pile == p) (p.Leafing, p.Owed) = (null, 0);
+            if (p.Leafing is null && p.Owed != 0) { int by = Math.Sign(p.Owed); p.Owed -= by; Leaf(p, by); }
             var (half, squeeze) = PileShape(p);
             var at = Vector3.Lerp(p.Was, p.Is, between);
             var turn = Quaternion.Slerp(p.WasQ, p.IsQ, between);
             float y = -half.Y;
+            var leaf = p.Leafing;
+            float card = leaf is null ? 0 : Half(leaf.Card, leaf.Card.Scale).Y * 2 * squeeze;
+            if (leaf is not null) Follow(p, leaf, at, turn, half, card);
             for (int n = 0; n < p.Items.Count; n++)
             {
                 var i = p.Items[n];
@@ -513,12 +629,24 @@ sealed class Desk(Renderer gpu, Loader loader, float dpi)
                     float gap = MathF.Min(half.X * 1.5f, Physics.Room.X * 1.7f / p.Items.Count), wide = gap * (p.Items.Count - 1);
                     float middle = Math.Clamp(at.X, -Physics.Room.X + wide / 2 + half.X, Physics.Room.X - wide / 2 - half.X) - at.X;
                     float k = n - (p.Items.Count - 1) / 2f;
-                    local = new(middle + k * gap, half.Y + 0.25f + n * 0.03f, -half.Z * 0.9f + k * k * gap * 0.012f);
+                    // each as far above the one before as in the pile, or they would go through each other
+                    local = new(middle + k * gap, local.Y + 0.35f, -half.Z * 0.9f + k * k * gap * 0.012f);
                     yaw = -k * 0.03f;
                 }
+                else if (leaf is not null)
+                {
+                    bool out_ = leaf.At is Leafing.Stage.Out or Leafing.Stage.Along, early = leaf.At < Leafing.Stage.Along;
+                    if (i != leaf.Card) local.Y += leaf.Up ? leaf.At < Leafing.Stage.In ? card : 0 : early ? -card : 0.05f;
+                    else
+                    {
+                        local.Y = leaf.Up ? early ? -half.Y + card / 2 : half.Y + card / 2 + 0.06f : early ? half.Y - card / 2 + 0.03f : -half.Y + card / 2;
+                        if (out_) local = leaf.Side * (leaf.Clear + Unit * 0.24f) + new Vector3(0, local.Y, 0);
+                    }
+                    local.Y += leaf.Lift;
+                }
                 // The higher in the pile, the later it follows: a dragged stack sways.
-                float w = (p.Held ? 46 - 26f * n / p.Items.Count : 24) * quick;
-                Fly(i, at + Vector3.Transform(local, turn), turn * Quaternion.CreateFromAxisAngle(Vector3.UnitY, yaw), i.Scale, w, dt, !moves);
+                float w = (p.Held ? 46 - 26f * n / p.Items.Count : leaf is not null ? 32 + 6 * Math.Min(5, Math.Abs(p.Owed)) : 24) * quick;
+                Fly(i, at + Vector3.Transform(local, turn), turn * Quaternion.CreateFromAxisAngle(Vector3.UnitY, yaw), i.Scale, w, dt, !moves && leaf is null);
             }
         }
 
@@ -530,11 +658,14 @@ sealed class Desk(Renderer gpu, Loader loader, float dpi)
                   | Ease(ref i.Fade, Search.Length > 0 && !match ? 1 : 0, dt * quick, 9)
                   | Ease(ref i.LabelAlpha, front ? Front!.Big is null || Front.Big == i ? 1 : 0 : i.Pile is null ? Dim > 0.5f || !Names && i != Hovered && !i.Selected ? 0 : 1 : i == Hovered && i.Pile.Fanned ? 1 : 0, dt * quick);
             if (i.Whole != (front || i == Hovered)) Relabel(i, !i.Whole);
+            if (i.Held || front) Land(i, true);
             if (i.Picture is null) continue;
             if (front)
             {
                 var (at, turn, size) = FrontPlace(i);
-                if (i.Flying) Fly(i, at, turn, size, 15 * quick, dt, true);
+                // it comes to its place from behind, under the ones already there
+                var aside = i.At - at - _forward * Vector3.Dot(i.At - at, _forward);
+                if (i.Flying) Fly(i, Front!.Big == i ? at : at + _forward * MathF.Min(1.2f, aside.Length() * 0.3f), turn, size, 15 * quick, dt, true);
                 if (!i.Flying) (i.At, i.Turn, i.Size) = (at, turn, size);
             }
             else if (i.Pile is null && i.Pinned) { if (i.Flying) Fly(i, i.PinAt, i.PinQ, i.Scale, 15 * quick, dt, true); }
@@ -598,13 +729,105 @@ sealed class Desk(Renderer gpu, Loader loader, float dpi)
         return Ease(ref i.Lift, up ? 1 : 0, dt, 22) | i.Cast != default;
     }
 
-    static void Fly(Item i, Vector3 at, Quaternion turn, float size, float w, float dt, bool land)
+    /// <summary>The next stretch of a card's way round its pile, once it has come far enough on this one.</summary>
+    void Follow(Pile p, Leafing l, Vector3 at, Quaternion turn, Vector3 half, float card)
     {
+        Vector3 Now(Item i) => Vector3.Transform(i.At - at, Quaternion.Conjugate(turn));
+        var now = Now(l.Card);
+        float aside = Vector3.Dot(now, l.Side), y = now.Y - l.Lift;
+        bool there = l.At switch
+        {
+            Leafing.Stage.Rise => y > (l.Up ? -half.Y + card / 2 : half.Y - card / 2) - 0.03f,
+            Leafing.Stage.Out => aside > l.Clear,
+            Leafing.Stage.Along => l.Up ? y > half.Y + card / 2 : y < -half.Y + card / 2 + 0.03f && Now(p.Items[1]).Y - l.Lift - Half(p.Items[1], p.Items[1].Scale).Y > -half.Y + card * 0.9f,
+            _ => aside < Unit * 0.12f,
+        };
+        if (!there) return;
+        if (l.At == Leafing.Stage.In) p.Leafing = null; else l.At++;
+    }
+
+    /// <summary>
+    /// Nothing goes through anything: whatever has to go somewhere is taken up over all that lies on its way, each at a height
+    /// that no other has whose way crosses its own. All that set off together rise, cross and come down together.
+    /// </summary>
+    void ChooseWays()
+    {
+        var go = Items.Where(i => i.Hops && i.Picture is not null).ToList();
+        if (go.Count == 0) return;
+        static Vector2 Flat(Vector3 v) => new(v.X, v.Z);
+        // the lower one flies lower, so that none has to pass another on the way up or down
+        foreach (var i in go.OrderBy(i => i.Via is null && i.Pile is { } p ? p.Items.IndexOf(i) : i.At.Y))
+        {
+            i.Hops = false;
+            var to = i.Via ?? (i.Pinned ? i.PinAt : ((Solid?)i.Pile ?? i).Is);
+            var half = Half(i, i.Scale);
+            float wide = MathF.Max(half.X, half.Z) * 1.15f, ground = 0;
+            foreach (var s in Loose)
+                if (s != i && s.Body is not null && !Physics.Ghost(s) && Apart(Flat(i.At), Flat(to), Flat(s.Is), Flat(s.Is)) < wide + MathF.Max(s.BodyHalf.X, s.BodyHalf.Z)) ground = MathF.Max(ground, s.Is.Y + s.BodyHalf.Y);
+            // held or looked at, only falling, or coming down from high above it all: it goes straight
+            if (Calm || i.Held || InFrontNow(i) || i.Via is null && (Vector2.Distance(Flat(i.At), Flat(to)) < Unit * 0.3f || i.At.Y > ground + 5)) { Land(i, true); continue; }
+            float cruise = MathF.Max(ground, i.At.Y) + half.Y + 0.15f;
+            foreach (var o in Items)
+                if (o.Hop is { } h && o != i && Apart(Flat(i.At), Flat(to), Flat(h.From), Flat(h.To)) < wide + h.Wide) cruise = MathF.Max(cruise, h.Cruise + h.Thick + half.Y + 0.05f);
+            float rest = 0;
+            if (i.Pile is null && !i.Pinned)
+                foreach (var o in Items)
+                    if (o.Hop is { } h && o != i && o.Pile is null && !o.Pinned && MathF.Abs(o.Is.X - to.X) < o.BodyHalf.X + half.X && MathF.Abs(o.Is.Z - to.Z) < o.BodyHalf.Z + half.Z) rest = MathF.Max(rest, MathF.Max(h.Rest, h.Thick) + h.Thick + half.Y + 0.01f);
+            i.Hop = new() { Rest = rest, From = i.At, To = to, FromQ = i.Turn, FromSize = i.Size, Cruise = cruise, Wide = wide, Thick = half.Y };
+            i.Flying = true;
+        }
+    }
+
+    /// <summary>How near two ways come to each other, seen from above.</summary>
+    static float Apart(Vector2 a, Vector2 b, Vector2 c, Vector2 d)
+    {
+        static float Cross(Vector2 u, Vector2 v) => u.X * v.Y - u.Y * v.X;
+        static float To(Vector2 p, Vector2 a, Vector2 b) => Vector2.Distance(p, a + (b - a) * Math.Clamp(Vector2.Dot(p - a, b - a) / MathF.Max(1e-6f, (b - a).LengthSquared()), 0, 1));
+        if (Cross(b - a, c - a) * Cross(b - a, d - a) < 0 && Cross(d - c, a - c) * Cross(d - c, b - c) < 0) return 0;
+        return MathF.Min(MathF.Min(To(a, c, d), To(b, c, d)), MathF.Min(To(c, a, b), To(d, a, b)));
+    }
+
+    /// <summary>The end of its way: from here on its body is as solid as the others.</summary>
+    void Land(Item i, bool atOnce)
+    {
+        (i.Hop, i.Hops) = (null, false);
+        if (i.Via is not null && !atOnce) { (i.Via, i.Hops) = (null, true); return; }
+        i.Via = null;
+        Physics.Arrive(i, atOnce ? i.Is.Y : i.At.Y);
+    }
+
+    void Fly(Item i, Vector3 at, Quaternion turn, float size, float w, float dt, bool land)
+    {
+        if (i.Wait > 0) { i.Wait -= dt; return; }
+        if (i.Hop is { } h)
+        {
+            h.Time += dt;
+            float u = h.Time / Hop.Long;
+            static float Part(float u, float from, float to) { u = Math.Clamp((u - from) / (to - from), 0, 1); return u * u * (3 - 2 * u); }
+            var goal = i.Via is { } via ? via with { Y = h.Cruise } : at;
+            if (i.Via is null && i.Body is not null) goal.Y = MathF.Max(h.Rest, MathF.Max(goal.Y, Physics.Under(i, i.Is) + i.BodyHalf.Y));
+            float across = Part(u, 0.26f, 0.74f);
+            var now = Vector3.Lerp(h.From, goal, across) with { Y = u < 0.5f ? float.Lerp(h.From.Y, h.Cruise, Part(u, 0, 0.3f)) : float.Lerp(h.Cruise, goal.Y, Part(u, 0.7f, 1)) };
+            (i.At, i.Speed, i.SizeSpeed) = (now, default, 0);
+            i.Turn = Quaternion.Slerp(h.FromQ, turn, across);
+            i.Size = float.Lerp(h.FromSize, size, across);
+            if (u >= 1) Land(i, false);
+            return;
+        }
         Spring(ref i.At, ref i.Speed, at, w, dt);
         Spring(ref i.Size, ref i.SizeSpeed, size, w, dt);
         i.Turn = Quaternion.Slerp(i.Turn, turn, 1 - MathF.Exp(-w * 0.8f * dt));
         if (!land || Vector3.DistanceSquared(i.At, at) > 1e-6f || i.Speed.LengthSquared() > 1e-3f || MathF.Abs(i.Size - size) > 1e-3f || MathF.Abs(Quaternion.Dot(i.Turn, turn)) < 0.999999f) return;
         (i.At, i.Turn, i.Size, i.Speed, i.SizeSpeed, i.Flying) = (at, turn, size, default, 0, false);
+    }
+
+    /// <summary>For a test: where everything is drawn in this frame.</summary>
+    public void Track(TextWriter to, float dt)
+    {
+        to.WriteLine(FormattableString.Invariant($"frame|{dt}"));
+        foreach (var i in Items)
+            if (i.Picture is not null && !i.Away && Half(i, i.Size) is var h)
+                to.WriteLine(FormattableString.Invariant($"{i.Name}|{i.At.X}|{i.At.Y}|{i.At.Z}|{i.Turn.X}|{i.Turn.Y}|{i.Turn.Z}|{i.Turn.W}|{h.X}|{h.Y}|{h.Z}|{(i.Pile is null ? -1 : Piles.IndexOf(i.Pile))}|{i.Lifted || i.Pile is { Lifted: true }}"));
     }
 
     // ---------- drawing ----------
@@ -620,7 +843,7 @@ sealed class Desk(Renderer gpu, Loader loader, float dpi)
             var pile = i.Pile;
             var d = new Drawn
             {
-                Tex = i.Picture, Cut = !i.Photo && i.IsFile, Half = Half(i, i.Size),
+                Tex = i.Picture, Cut = !i.Photo && (i.IsFile || i.Kind == Kind.Widget), Half = Half(i, i.Size),
                 World = Matrix4x4.CreateFromQuaternion(i.Turn) * Matrix4x4.CreateTranslation(i.At),
                 Cast = Matrix4x4.CreateFromQuaternion(Quaternion.Slerp(i.Turn, i.CastQ, i.Lift)) * Matrix4x4.CreateTranslation(i.At + i.Cast),
                 Lift = i.Lift, CastFar = i.CastFar * i.Lift, Lowest = pile is null || pile.Items[0] == i,
@@ -691,6 +914,7 @@ sealed class Desk(Renderer gpu, Loader loader, float dpi)
     public void LoadPicture(Item i)
     {
         if (i.Kind == Kind.Note) { PaintNote(i); return; }
+        if (i.Kind == Kind.Widget) { PaintWidget(i); return; }
         if (i.Kind == Kind.Frame)
         {
             i.Pictures = Directory.Exists(i.Folder) ? [.. Directory.EnumerateFiles(i.Folder).Where(IsPicture).Take(2000)] : [];
@@ -736,6 +960,32 @@ sealed class Desk(Renderer gpu, Loader loader, float dpi)
         i.Shape = Vector2.One;
         if (old is null) Rebuild(i);
         i.Flying = true;
+    }
+
+    /// <summary>Draws a widget again when what it shows has changed since. True when it did.</summary>
+    public bool PaintWidget(Item i)
+    {
+        var w = Widgets.Of(i.Name)!;
+        string shows = w.Shows(i);
+        if (shows == i.Shown) return false;
+        i.Shown = shows;
+        var old = i.Picture;
+        i.Picture = Widgets.Paint(i, w);
+        old?.Dispose();
+        var shape = w.Sheet(i) / 512;
+        if (shape == i.Shape && old is not null) return true;
+        i.Shape = shape;            // the first time, or another disk in the list
+        Rebuild(i);
+        i.Flying = true;
+        return true;
+    }
+
+    /// <summary>Another place, date, list or time for a widget: what it knew for the old one is gone.</summary>
+    public void SetText(Item i, string text)
+    {
+        i.Text = text;
+        (i.Until, i.Rest, i.Answer, i.Trouble, i.AskNext) = (null, null, null, null, 0);
+        i.Answers++;
     }
 
     // ---------- coming and going ----------
@@ -804,7 +1054,7 @@ sealed class Desk(Renderer gpu, Loader loader, float dpi)
         foreach (var i in Items)
         {
             var (at, q) = i.Pinned ? (i.PinAt, i.PinQ) : (i.Is, i.IsQ);
-            s.Items.Add(new(i.Id, i.Kind, i.Name, F(at), [q.X, q.Y, q.Z, q.W], i.Scale, i.Pinned, i.Kind == Kind.Note ? i.Text : null, i.Colour, i.Kind == Kind.Frame ? i.Folder : null));
+            s.Items.Add(new(i.Id, i.Kind, i.Name, F(at), [q.X, q.Y, q.Z, q.W], i.Scale, i.Pinned, i.Kind is Kind.Note or Kind.Widget ? i.Text : null, i.Colour, i.Kind == Kind.Frame ? i.Folder : null));
         }
         foreach (var p in Piles) s.Piles.Add(new(p.Name, p.Folder, F(p.Is), p.Fanned, [.. p.Items.Select(i => i.Id)]));
         return JsonSerializer.Serialize(s);
@@ -824,7 +1074,7 @@ sealed class Desk(Renderer gpu, Loader loader, float dpi)
         foreach (var i in Items.Where(i => !i.IsFile && !saved.ContainsKey(i.Id)).ToList()) Forget(i);
         foreach (var x in s.Items)
         {
-            if (x.Kind is Kind.File or Kind.Folder) continue;
+            if (x.Kind is Kind.File or Kind.Folder || x.Kind == Kind.Widget && Widgets.Of(x.Name) is null) continue;
             if (!All.TryGetValue(x.Id, out var i))
             {
                 i = Create(x.Id, x.Name, x.Kind);
@@ -833,6 +1083,7 @@ sealed class Desk(Renderer gpu, Loader loader, float dpi)
                 LoadPicture(i);
             }
             else if (i.Kind == Kind.Note && (i.Text != x.Text || i.Colour != x.Colour)) { (i.Text, i.Colour) = (x.Text ?? "", x.Colour); PaintNote(i); }
+            else if (i.Kind == Kind.Widget && i.Text != (x.Text ?? "")) { SetText(i, x.Text ?? ""); PaintWidget(i); }
         }
 
         foreach (var i in Items) if (saved.TryGetValue(i.Id, out var x)) i.Scale = Math.Clamp(x.Scale, 0.4f, 8);
@@ -862,6 +1113,18 @@ sealed class Desk(Renderer gpu, Loader loader, float dpi)
     }
 
     // ---------- pointing ----------
+
+    /// <summary>Where on an item's face a pixel falls, from 0, 0 at its picture's top left corner to 1, 1.</summary>
+    public Vector2? On(Item i, Vector2 pixel)
+    {
+        var (from, along) = Ray(pixel);
+        var back = Quaternion.Conjugate(i.Turn);
+        Vector3 o = Vector3.Transform(from - i.At, back), d = Vector3.Transform(along, back), h = Half(i, i.Size);
+        if (d.Y > -1e-4f) return null;      // seen from the side or from behind
+        var p = o + d * ((h.Y - o.Y) / d.Y);
+        var at = new Vector2(p.X / h.X, p.Z / h.Z) * 0.5f + new Vector2(0.5f);
+        return at.X is >= 0 and <= 1 && at.Y is >= 0 and <= 1 ? at : null;
+    }
 
     /// <summary>What is under a pixel: the item itself, whichever pile it is in.</summary>
     public Item? Pick(Vector2 pixel, Func<Item, bool>? but = null)

@@ -6,13 +6,14 @@ sealed partial class RoomWindow
     readonly System.Windows.Forms.Timer _hourly = new() { Interval = 5000 };
     Updater.Release? _newer;        // downloaded and checked, waiting to be installed
     bool _updating;
+    bool _newsIsUpdate;             // the last notice was about one: only then does a click on it install
 
     string UpdateLabel => _newer is { } r ? $"Install version {r.Version}" : "Check for updates";
 
     void WatchUpdates()
     {
         if (_tray is null || _windowed || !Updater.Installed) return;
-        _tray.BalloonTipClicked += (_, _) => { if (_newer is not null) UpdateNow(Tell); };
+        _tray.BalloonTipClicked += (_, _) => { if (_newsIsUpdate && _newer is not null) UpdateNow(Tell); };
         _hourly.Tick += (_, _) =>
         {
             _hourly.Interval = 3_600_000;
@@ -21,7 +22,7 @@ sealed partial class RoomWindow
         _hourly.Start();
     }
 
-    void Tell(string text) => _tray?.ShowBalloonTip(5000, "Desk Labs", text, ToolTipIcon.None);
+    void Tell(string text) { _newsIsUpdate = true; _tray?.ShowBalloonTip(5000, "Desk Labs", text, ToolTipIcon.None); }
 
     /// <summary>The menu's and the settings' one button: looks for a new version, or installs the one that is waiting.</summary>
     void UpdateNow(Action<string> tell) { if (_newer is null) Look(tell); else Install(tell); }

@@ -213,6 +213,12 @@ sealed class Renderer : IDisposable
 
     // ---------- pictures ----------
 
+    /// <summary>A picture for <see cref="Paint"/> to draw with.</summary>
+    public unsafe ID2D1Bitmap1 Sheet(Pixels p)
+    {
+        fixed (byte* bytes = p.Bgra) return Pen.CreateBitmap(new SizeI(p.Width, p.Height), (IntPtr)bytes, (uint)p.Width * 4, new BitmapProperties1(new PixelFormat(Format.B8G8R8A8_UNorm, AlphaMode.Premultiplied), 96, 96));
+    }
+
     public unsafe Tex Upload(Pixels p)
     {
         using var texture = _device.CreateTexture2D(new Texture2DDescription(Format.B8G8R8A8_UNorm_SRgb, (uint)p.Width, (uint)p.Height, 1, 0,
@@ -260,6 +266,9 @@ sealed class Renderer : IDisposable
         return _formats[(family, size, weight, align)] = made;
     }
 
+    /// <summary>The dots a line that is too long ends in.</summary>
+    public IDWriteInlineObject Dots(IDWriteTextFormat font) => _write.CreateEllipsisTrimmingSign(font);
+
     public IDWriteTextLayout Layout(string text, IDWriteTextFormat font, float width, float height) => _write.CreateTextLayout(text, font, width, height);
 
     /// <summary>A name to put under an icon, as Windows writes them: white over a soft shadow. Cut to one line, so it covers nothing behind it, or whole.</summary>
@@ -268,7 +277,7 @@ sealed class Renderer : IDisposable
         float most = size * (whole ? 5.5f : 1.5f);
         using var layout = Layout(text, Font(size), width, most);
         if (!whole) layout.WordWrapping = WordWrapping.NoWrap;
-        using var dots = _write.CreateEllipsisTrimmingSign(Font(size));
+        using var dots = Dots(Font(size));
         layout.SetTrimming(new Trimming { Granularity = TrimmingGranularity.Character }, dots);
         var m = layout.Metrics;
         int w = (int)MathF.Ceiling(width) + 8, h = (int)MathF.Ceiling(MathF.Min(m.Height, most)) + 8;

@@ -57,7 +57,10 @@ sealed class Physics : IDisposable
 
     public Vector2 Room { get; private set; }
 
-    public Physics() => _sim = Simulation.Create(_pool, new Contacts(), new Fall(), new SolveDescription(8, 1));
+    /// <summary>Bodies whose things are still in the air on their way to them: they lie on the floor, but touch nothing yet.</summary>
+    readonly HashSet<int> _ghosts = [];
+
+    public Physics() => _sim = Simulation.Create(_pool, new Contacts(_ghosts), new Fall(), new SolveDescription(8, 1));
 
     public void SetRoom(Vector2 room)
     {
@@ -97,10 +100,37 @@ sealed class Physics : IDisposable
         WakeNear(s.Is, s.BodyHalf.Length() + 1);        // what lay on it falls
         var shape = _sim.Bodies[body].Collidable.Shape;
         _sim.Bodies.Remove(body);
+        _ghosts.Remove(body.Value);
         _sim.Shapes.Remove(shape);
         s.Body = null;
         s.Held = false;
         _solids.Remove(s);
+    }
+
+    public bool Ghost(Solid s) => s.Body is { } b && _ghosts.Contains(b.Value);
+    public void MakeGhost(Solid s) { if (s.Body is { } b) _ghosts.Add(b.Value); }
+
+    /// <summary>The thing has arrived, at the height it is drawn: its body is solid from now on, there or on top of what lies there.</summary>
+    public void Arrive(Solid s, float drawn)
+    {
+        if (s.Body is not { } b || !_ghosts.Remove(b.Value)) return;
+        float y = MathF.Max(drawn, Under(s, s.Is, drawn) + s.BodyHalf.Y);
+        if (y > s.Is.Y + 0.005f) Place(s, s.Is with { Y = y }, s.IsQ);
+        Wake(s);
+        WakeNear(s.Is, s.BodyHalf.Length());
+    }
+
+    /// <summary>The height of the highest thing that lies where this one would, or the floor's.</summary>
+    public float Under(Solid s, Vector3 at, float below = float.MaxValue)
+    {
+        float under = 0;
+        foreach (var o in _solids)
+        {
+            float top = o.Is.Y + o.BodyHalf.Y;
+            if (o == s || o.Lifted || Ghost(o) || top > below || MathF.Abs(o.Is.X - at.X) > o.BodyHalf.X + s.BodyHalf.X || MathF.Abs(o.Is.Z - at.Z) > o.BodyHalf.Z + s.BodyHalf.Z) continue;
+            under = MathF.Max(under, top);
+        }
+        return under;
     }
 
     public void Wake(Solid s) { s.Quiet = 0; if (s.Body is { } b) _sim.Awakener.AwakenBody(b); }
@@ -144,13 +174,7 @@ sealed class Physics : IDisposable
             v = (v - new Vector3(0, Gravity * Step, 0)) * air;
             var next = Inside(at + v * Step, s.BodyHalf);
             // the floor, or the highest thing under it that it is still above
-            float ground = s.BodyHalf.Y, under = at.Y - s.BodyHalf.Y + 0.05f;
-            foreach (var o in _solids)
-            {
-                float top = o.Is.Y + o.BodyHalf.Y;
-                if (o == s || o.Lifted || top > under || MathF.Abs(o.Is.X - next.X) > o.BodyHalf.X + s.BodyHalf.X || MathF.Abs(o.Is.Z - next.Z) > o.BodyHalf.Z + s.BodyHalf.Z) continue;
-                ground = MathF.Max(ground, top + s.BodyHalf.Y);
-            }
+            float ground = Under(s, next, at.Y - s.BodyHalf.Y + 0.05f) + s.BodyHalf.Y;
             if (next.Y <= ground) return next with { Y = ground };
             at = next;
         }
@@ -236,10 +260,11 @@ sealed class Physics : IDisposable
 
     public void Dispose() { _sim.Dispose(); _pool.Clear(); }
 
-    struct Contacts : INarrowPhaseCallbacks
+    readonly struct Contacts(HashSet<int> ghosts) : INarrowPhaseCallbacks
     {
         public void Initialize(Simulation simulation) { }
-        public bool AllowContactGeneration(int worker, CollidableReference a, CollidableReference b, ref float margin) => a.Mobility == CollidableMobility.Dynamic || b.Mobility == CollidableMobility.Dynamic;
+        public bool AllowContactGeneration(int worker, CollidableReference a, CollidableReference b, ref float margin) => a.Mobility == CollidableMobility.Dynamic && b.Mobility == CollidableMobility.Dynamic
+            ? !ghosts.Contains(a.BodyHandle.Value) && !ghosts.Contains(b.BodyHandle.Value) : a.Mobility == CollidableMobility.Dynamic || b.Mobility == CollidableMobility.Dynamic;
         public bool AllowContactGeneration(int worker, CollidablePair pair, int a, int b) => true;
         public bool ConfigureContactManifold<T>(int worker, CollidablePair pair, ref T manifold, out PairMaterialProperties material) where T : unmanaged, IContactManifold<T>
         {
