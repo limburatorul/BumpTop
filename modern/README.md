@@ -7,9 +7,9 @@ The Windows desktop as a room: icons are things you pick up, throw, stack and pi
 ## What it does
 
 - **Physics**: drag, throw, or push things along the floor (Shift + drag); they bump into each other. Everything is drawn only while something moves, so a room at rest uses next to no processor time.
-- **Walls**: drag a thing to a wall to pin it there.
+- **Walls**: drag a thing to a wall to pin it there. The wallpaper lies over floor and walls as one picture, just where the flat desktop has it (it is projected from the camera's own place); plain dark or light walls are in the menu.
 - **Piles**: draw round things and press P, or stack them by type or date. Double-click a pile to spread it out, turn the wheel over it to leaf through it. A folder can be opened as a pile and closed again.
-- **Notes and photo frames**, a close look at a thing (Space), a view from above, light and dark walls.
+- **Notes and photo frames**, a close look at a thing (Space), a view from above.
 - **Search**: just type, and what matches rises.
 - **Right button**: a round menu; *More* opens Explorer's own.
 - **Undo** (Ctrl+Z) puts things back where they were in the room.

@@ -4,6 +4,7 @@ cbuffer Frame : register(b0)
 {
     row_major float4x4 VP;
     row_major float4x4 LVP;
+    row_major float4x4 Home;             // the camera at its own place
     float3 Cam;      float Dim;          // Dim: 0 = the room as it is, 1 = blurred and darkened behind a grid or preview
     float3 LightDir; float WallTheme;    // 0 = the wallpaper's colours, 1 = dark, 2 = light
     float2 Screen;   float2 Room;        // pixels; the floor's half width and half depth
@@ -72,17 +73,30 @@ RoomV RoomVS(uint id : SV_VertexID)
     float2 q = quad[id % 6];
     uint face = id / 6;
     float up = (q.y * 0.5 + 0.5) * WallH;
+    float near = Room.y + 5;        // floor and side walls go on under the taskbar and what is see-through down there
     RoomV o;
-    if (face == 0)      { o.world = float3(q.x * Room.x, 0, q.y * Room.y); o.normal = float3(0, 1, 0); }
+    if (face == 0)      { o.world = float3(q.x * Room.x, 0, q.y > 0 ? near : -Room.y); o.normal = float3(0, 1, 0); }
     else if (face == 1) { o.world = float3(q.x * Room.x, up, -Room.y);     o.normal = float3(0, 0, 1); }
-    else if (face == 2) { o.world = float3(-Room.x, up, q.x * Room.y);     o.normal = float3(1, 0, 0); }
-    else if (face == 3) { o.world = float3(Room.x, up, q.x * Room.y);      o.normal = float3(-1, 0, 0); }
+    else if (face == 2) { o.world = float3(-Room.x, up, q.x > 0 ? near : -Room.y);     o.normal = float3(1, 0, 0); }
+    else if (face == 3) { o.world = float3(Room.x, up, q.x > 0 ? near : -Room.y);      o.normal = float3(-1, 0, 0); }
     else                { o.world = float3(q.x * Room.x, up, Room.y);      o.normal = float3(0, 0, -1); }
     o.pos = mul(float4(o.world, 1), VP);
     return o;
 }
 
 float Corner(float d) { return 1 - 0.42 * exp(-max(d, 0) * 1.1); }
+
+// The wallpaper as a projector standing at the camera's own place throws it: one picture over floor and walls,
+// which from there looks just as it does on the flat desktop. Past its edge (seen only from closer by) it turns back.
+float3 Thrown(float3 p)
+{
+    float4 h = mul(float4(p, 1), Home);
+    float2 uv = float2(0.5, -0.5) * h.xy / max(h.w, 0.5) + 0.5;
+    return Pic.Sample(Smooth, 1 - abs(1 - abs(uv))).rgb;
+}
+
+// A thread of light where two sides meet, so the room is seen on a black wallpaper too, where no shadow shows.
+float Seam(float d) { d = max(d, 0); return 0.018 * exp(-d * 1.3) + 0.045 * exp(-d * 14); }
 
 float4 RoomPS(RoomV i) : SV_Target
 {
@@ -92,21 +106,28 @@ float4 RoomPS(RoomV i) : SV_Target
     float3 c;
     if (i.normal.y > 0.5)
     {
-        c = Pic.Sample(Smooth, uv).rgb;
+        c = WallTheme < 0.5 ? Thrown(p) : Pic.Sample(Smooth, uv).rgb;
         c *= Corner(Room.x - abs(p.x)) * Corner(p.z + Room.y) * lerp(1, Corner(Room.y - p.z), 0.3);
         float r = length(p.xz / Room);
         c *= 1.03 - 0.16 * smoothstep(0.5, 1.45, r);
         c *= lerp(0.40, 1, Lit(p, i.normal, i.pos.xy));
     }
+    else if (WallTheme < 0.5)
+    {
+        // Only light and shadow tell the wall from the floor: the picture goes on across the corner.
+        float side = abs(i.normal.z) > 0.5 ? Room.x - abs(p.x) : p.z + Room.y;
+        c = Thrown(p) * (abs(i.normal.x) > 0.5 ? 0.80 : 0.90) * Corner(p.y) * Corner(side) * lerp(0.6, 1, Lit(p, i.normal, i.pos.xy));
+        c += Seam(p.y) + Seam(side) * 0.6;
+    }
     else
     {
-        // The wall goes on from the floor's edge: the wallpaper mirrored up it, soft and fading into the dark.
+        // Plain walls, with a breath of the wallpaper going on from the floor's edge.
         float up = p.y;
         float2 m = abs(i.normal.z) > 0.5
             ? float2(uv.x, i.normal.z > 0 ? up / (Room.y * 2) : 1 - up / (Room.y * 2))
             : float2(i.normal.x > 0 ? up / (Room.x * 2) : 1 - up / (Room.x * 2), uv.y);
         float3 paper = Blurred.SampleLevel(Smooth, m, 0).rgb;
-        c = WallTheme < 0.5 ? paper * 0.62 : WallTheme < 1.5 ? float3(0.022, 0.024, 0.03) + paper * 0.03 : float3(0.62, 0.63, 0.66) + paper * 0.08;
+        c = WallTheme < 1.5 ? float3(0.022, 0.024, 0.03) + paper * 0.03 : float3(0.62, 0.63, 0.66) + paper * 0.08;
         float side = abs(i.normal.z) > 0.5 ? Room.x - abs(p.x) : p.z + Room.y;
         c *= Corner(up) * Corner(side);
         c *= abs(i.normal.x) > 0.5 ? 0.82 : 1;

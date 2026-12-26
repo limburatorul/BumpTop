@@ -101,8 +101,10 @@ sealed partial class RoomWindow : Form
     {
         base.OnResize(e);
         if (_gpu is null || ClientSize.Width < 1 || ClientSize.Height < 1 || WindowState == FormWindowState.Minimized) return;
+        if (ClientSize.Width == _gpu.Width && ClientSize.Height == _gpu.Height) return;
         _gpu.Resize(ClientSize.Width, ClientSize.Height);
         FitRoom();
+        LoadWallpaper();        // it is cut to the window's shape
         Wake();
     }
 
@@ -112,11 +114,15 @@ sealed partial class RoomWindow : Form
         _desk.Fit(_gpu.Width, _gpu.Height, _windowed ? 0 : Math.Max(0, screen.Bounds.Bottom - screen.WorkingArea.Bottom));
     }
 
+    int _wallpaperAsked;
+
     void LoadWallpaper()
     {
         int w = Math.Min(_gpu.Width, 3840), h = Math.Min(_gpu.Height, 3840);
+        int asked = ++_wallpaperAsked;
         Task.Run(() => Shell.Wallpaper(w, h, _wallpaper)).ContinueWith(t =>
         {
+            if (asked != _wallpaperAsked) return;       // a later one is on its way, or already here
             _gpu.Floor?.Dispose(); _gpu.FloorBlurred?.Dispose();
             (_gpu.Floor, _gpu.FloorBlurred) = (_gpu.Upload(t.Result.Floor), _gpu.Upload(t.Result.Blurred));
             Wake();

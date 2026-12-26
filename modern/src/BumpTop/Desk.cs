@@ -102,7 +102,7 @@ sealed class Desk(Renderer gpu, Loader loader, float dpi)
     Vector3 _awayGoal, _awaySpeed;
     float _top, _topSpeed, _foot = -1;
     public Matrix4x4 ViewProj { get; private set; } = Matrix4x4.Identity;
-    Matrix4x4 _back = Matrix4x4.Identity;
+    Matrix4x4 _back = Matrix4x4.Identity, _home = Matrix4x4.Identity;
     Vector3 _forward, _up;
 
     /// <summary>Fits the room to the window; <paramref name="foot"/> is what the taskbar covers at the bottom, in pixels.</summary>
@@ -127,7 +127,9 @@ sealed class Desk(Renderer gpu, Loader loader, float dpi)
         // The floor's near corners go to the bottom corners of the screen, above the taskbar.
         float far = Physics.Room.X / ((0.985f + 0.01f * _top) * tan * aspect);
         Eye = new Vector3(0, 0, Physics.Room.Y) - _forward * far - _up * (_foot * far * tan) + _eyeAway;
-        ViewProj = Matrix4x4.CreateLookAt(Eye, Eye + _forward, _up) * Matrix4x4.CreatePerspectiveFieldOfView(Fov, aspect, 1, 140);
+        var lens = Matrix4x4.CreatePerspectiveFieldOfView(Fov, aspect, 1, 140);
+        ViewProj = Matrix4x4.CreateLookAt(Eye, Eye + _forward, _up) * lens;
+        _home = Matrix4x4.CreateLookAt(Eye - _eyeAway, Eye - _eyeAway + _forward, _up) * lens;
         Matrix4x4.Invert(ViewProj, out _back);
     }
 
@@ -576,7 +578,7 @@ sealed class Desk(Renderer gpu, Loader loader, float dpi)
         }
         gpu.Render(new View
         {
-            ViewProj = ViewProj, Eye = Eye, Dim = Dim, WallTheme = Walls, Room = Physics.Room, Accent = Accent,
+            ViewProj = ViewProj, Home = _home, Eye = Eye, Dim = Dim, WallTheme = Walls, Room = Physics.Room, Accent = Accent,
         }, _room, _front, overlay);
     }
 
