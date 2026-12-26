@@ -75,9 +75,9 @@ sealed class WidgetArt
     public Widget? Of(string name) => All.FirstOrDefault(w => w.Name == name);
 
     /// <summary>The item's drawing as it should look now.</summary>
-    public Tex Paint(Item i, Widget w)
+    /// <param name="sharp">Pixels for each unit of the drawing.</param>
+    public Tex Paint(Item i, Widget w, float sharp)
     {
-        const float sharp = 1.5f;
         var sheet = w.Sheet(i);
         return _gpu.Paint((int)(sheet.X * sharp), (int)(sheet.Y * sharp), pen =>
         {
@@ -771,7 +771,7 @@ sealed class WidgetArt
         Disc(338, 162, 56, C(0xE4572E));
         Disc(338, 162, 9, C(0x15161A));
         Box(0, 0, 330, 330, 6, C(0x3B4350));
-        if (Player.Cover is { } cover && _gpu.Sheet(cover) is { } sheet) using (sheet) _pen.DrawBitmap(sheet, new Vortice.RawRectF(0, 0, 330, 330), 1, BitmapInterpolationMode.Linear, null);
+        if (Player.Cover is { } cover && _gpu.Sheet(cover) is { } sheet) using (sheet) _pen.DrawBitmap(sheet, new Vortice.RawRectF(0, 0, 330, 330), 1, InterpolationMode.HighQualityCubic, null, null);
         else Say("\uE8D6", 130, 65, 165, 200, C(0x7C8796), 400, Align.Center, RoomWindow.IconFont);
         Box(0, 318, 512, 122, 18, C(0x20242B));
         Say(now is null ? "Nothing playing" : now.Title.Length > 0 ? now.Title : "Untitled", 29, 22, 352, 296, C(0xFFFFFF), 600);

@@ -68,6 +68,7 @@ sealed partial class RoomWindow : Form
         _dpi = DeviceDpi / 96f;
         _gpu = new Renderer(Handle, ClientSize.Width, ClientSize.Height);
         _desk = new Desk(_gpu, new Loader(), _dpi) { Calm = !Shell.AnimationsOn, Shade = _settings.Shade, Names = _settings.Names };
+        if (_windowed) _desk.Widgets.Player.Glaze = _data;
         FitRoom();
         LoadWallpaper();
         if (!_windowed) ToDesktop();

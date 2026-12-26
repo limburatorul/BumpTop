@@ -10,6 +10,8 @@ namespace DeskLabs;
 /// </summary>
 sealed class Player
 {
+    /// <summary>Glaze's folder: browsers hand Windows a cover of 150 pixels, and Glaze leaves the large one there.</summary>
+    public string Glaze = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ProtagonistLabs", "Glaze");
     public sealed record Track(string Title, string Artist, bool Playing, TimeSpan At, TimeSpan Long);
     public Track? Now;
     public Pixels? Cover;
@@ -20,6 +22,7 @@ sealed class Player
     Session? _session;
     string _cover = "";
     int _tries;
+    bool _large;
 
     public async Task Read()
     {
@@ -35,7 +38,8 @@ sealed class Player
             if (playing && time.LastUpdatedTime.Year > 2000) at += DateTimeOffset.Now - time.LastUpdatedTime;       // players say where they are only now and then
             Now = new(what.Title ?? "", what.Artist ?? "", playing, whole <= TimeSpan.Zero ? TimeSpan.Zero : at < TimeSpan.Zero ? TimeSpan.Zero : at > whole ? whole : at, whole);
             string track = $"{_session.SourceAppUserModelId}\n{what.Title}\n{what.Artist}";
-            if (track != _cover) _tries = 0;
+            if (track != _cover) (_tries, _large) = (0, false);
+            if (!_large && Large(what.Title) is { } large) { _large = true; Show(track, large); return; }
             // a new track's cover often comes a little after its name
             if (track == _cover && (Cover is not null || ++_tries > 4)) return;
             Show(track, what.Thumbnail is { } picture ? await Picture(picture) : null);
@@ -49,16 +53,35 @@ sealed class Player
         (_cover, Cover) = (track, cover);
     }
 
+    /// <summary>Glaze's cover, when it is this title's: upnext.json names the title it plays, and the cover once it is there.</summary>
+    Pixels? Large(string? title)
+    {
+        try
+        {
+            string list = Path.Combine(Glaze, "upnext.json");
+            if (string.IsNullOrEmpty(title) || !File.Exists(list)) return null;
+            using var said = System.Text.Json.JsonDocument.Parse(File.ReadAllText(list));
+            if (!said.RootElement.TryGetProperty("current", out var current) || current.GetString() != title[..Math.Min(title.Length, 300)] || !said.RootElement.TryGetProperty("cover", out _)) return null;
+            return Square(new MemoryStream(File.ReadAllBytes(Path.Combine(Glaze, "cover.jpg"))));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidOperationException) { return null; }     // being written just now
+    }
+
     static async Task<Pixels?> Picture(Windows.Storage.Streams.IRandomAccessStreamReference from)
     {
         using var stream = await from.OpenReadAsync();
         if (stream.Size is 0 or > 16 << 20) return null;
         using var bytes = new MemoryStream();
         await stream.AsStreamForRead().CopyToAsync(bytes);
+        return Square(bytes);
+    }
+
+    static Pixels? Square(MemoryStream bytes)
+    {
         try
         {
             using var whole = new Bitmap(bytes);
-            int side = Math.Min(whole.Width, whole.Height), size = Math.Min(side, 512);
+            int side = Math.Min(whole.Width, whole.Height), size = Math.Min(side, 1024);
             using var square = new Bitmap(size, size, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
             using (var g = Graphics.FromImage(square))
             {

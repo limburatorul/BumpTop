@@ -962,15 +962,28 @@ sealed class Desk(Renderer gpu, Loader loader, float dpi)
         i.Flying = true;
     }
 
+    /// <summary>
+    /// How finely a widget is drawn: as many pixels as it takes on the screen, wherever it stands and however large it was made,
+    /// in steps, so that it isn't drawn again for every small move.
+    /// </summary>
+    float Sharp(Item i)
+    {
+        var (at, _, size) = Front?.Big == i ? FrontPlace(i) : (i.Pinned ? i.PinAt : i.Body is null ? i.At : i.Is, default, i.Scale);
+        float far = MathF.Max(1, Vector3.Dot(at - Eye, _forward)), half = MathF.Max(Half(i, size).X, Half(i, size).Z);
+        float pixels = half * gpu.Height / (far * MathF.Tan(Fov / 2));
+        return Math.Clamp(MathF.Ceiling(pixels / 512 * 2) / 2, 1.5f, 6);
+    }
+
     /// <summary>Draws a widget again when what it shows has changed since. True when it did.</summary>
     public bool PaintWidget(Item i)
     {
         var w = Widgets.Of(i.Name)!;
-        string shows = w.Shows(i);
+        float sharp = Sharp(i);
+        string shows = $"{w.Shows(i)}|{sharp}";
         if (shows == i.Shown) return false;
         i.Shown = shows;
         var old = i.Picture;
-        i.Picture = Widgets.Paint(i, w);
+        i.Picture = Widgets.Paint(i, w, sharp);
         old?.Dispose();
         var shape = w.Sheet(i) / 512;
         if (shape == i.Shape && old is not null) return true;

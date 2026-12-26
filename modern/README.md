@@ -15,7 +15,7 @@ Page and download: [protagonistlabs.app/desklabs](https://protagonistlabs.app/de
 - **Piles**: draw round things and press P, or stack them by type or date. Double-click a pile to spread it out, turn the wheel over it to leaf through it. The menu fans it out in a row, with a cross at its end that puts it back as it was. A folder can be opened as a pile and closed again.
 - **Widgets** (right button › Widgets), thirty of them. Each is a thing with its own outline that is dragged, thrown, pinned to a wall, made bigger and deleted like an icon; it only doesn't go into piles.
   - *Time*: clock, world clock, calendar, stopwatch, kitchen timer, countdown to a date, moon, sunrise and sunset, the year day by day.
-  - *This PC*: processor / graphics / memory dials, disk space, network traffic, the busiest programs, a volume knob (the wheel turns it, a click mutes), what plays now, with its cover and buttons.
+  - *This PC*: processor / graphics / memory dials, disk space, network traffic, the busiest programs, a volume knob (the wheel turns it, a click mutes), what plays now, with its cover and buttons (browsers give Windows a small cover; [Glaze](https://protagonistlabs.app/glaze/) 2.2.15 or newer also leaves the large one for this widget).
   - *Online*: weather, an umbrella that says whether to take it, the quality of the air, what happened on this day, whether a site answers, a site's news (RSS or Atom), a currency's rate, a GitHub project's downloads, sales in Paddle: today beside yesterday up to the same hour, and two weeks day by day.
   - *Desk*: to-do list, calculator, tally counter, a plant to be watered once a day, a ball that answers questions, dice.
 
