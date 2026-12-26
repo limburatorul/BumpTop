@@ -29,6 +29,7 @@ sealed partial class RoomWindow : Form
     public RoomWindow(string data, string? folder, string? wallpaper, Size? window, Script? script)
     {
         (_data, _wallpaper, _script) = (data, wallpaper, script);
+        _settings = Settings.Load(SettingsFile);
         _onDesktop = folder is null;
         _home = folder is null ? Shell.UserDesktop : Path.GetFullPath(folder);
         Text = "BumpTop";
@@ -60,7 +61,7 @@ sealed partial class RoomWindow : Form
         base.OnHandleCreated(e);
         _dpi = DeviceDpi / 96f;
         _gpu = new Renderer(Handle, ClientSize.Width, ClientSize.Height);
-        _desk = new Desk(_gpu, new Loader(), _dpi) { Calm = !Shell.AnimationsOn };
+        _desk = new Desk(_gpu, new Loader(), _dpi) { Calm = !Shell.AnimationsOn, Shade = _settings.Shade, Names = _settings.Names };
         FitRoom();
         LoadWallpaper();
         if (!_windowed) JoinDesktop();
@@ -68,11 +69,18 @@ sealed partial class RoomWindow : Form
 
         Watch(_home, "");
         if (_onDesktop) Watch(Shell.PublicDesktop, "");
+        // Windows writes its own copy of every new wallpaper here, also when a slideshow turns or a theme sets it
+        var wallpaper = new FileSystemWatcher(Shell.Themes, "TranscodedWallpaper*") { SynchronizingObject = this };
+        wallpaper.Changed += (_, _) => WallpaperSoon();
+        wallpaper.Created += (_, _) => WallpaperSoon();
+        wallpaper.Renamed += (_, _) => WallpaperSoon();
+        wallpaper.EnableRaisingEvents = true;
+        _watchers.Add(wallpaper);
         Scan(first: true);
 
         Application.Idle += (_, _) => { while (_awake && !Shell.PeekMessage(out Message _, IntPtr.Zero, 0, 0, 0)) Frame(); };
         // a menu's or a drag's own loop never goes idle: this keeps the room moving meanwhile
-        _fast.Tick += (_, _) => { if (_awake && Stopwatch.GetElapsedTime(_last).TotalMilliseconds > 13 || _script is not null) Frame(); };
+        _fast.Tick += (_, _) => { if (!_awake && VideosMove()) Wake(); if (_awake && Stopwatch.GetElapsedTime(_last).TotalMilliseconds > 13 || _script is not null) Frame(); };
         _fast.Start();
         _slow.Tick += (_, _) => Slow();
         _slow.Start();
@@ -115,19 +123,56 @@ sealed partial class RoomWindow : Form
     }
 
     int _wallpaperAsked;
+    bool _wallpaperSoon;
+
+    async void WallpaperSoon()
+    {
+        if (_wallpaperSoon) return;
+        _wallpaperSoon = true;
+        await Task.Delay(800);      // the copy is written before Windows says which picture it is
+        _wallpaperSoon = false;
+        if (!IsDisposed) LoadWallpaper();
+    }
 
     void LoadWallpaper()
     {
         int w = Math.Min(_gpu.Width, 3840), h = Math.Min(_gpu.Height, 3840);
         int asked = ++_wallpaperAsked;
-        Task.Run(() => Shell.Wallpaper(w, h, _wallpaper)).ContinueWith(t =>
+        string? floor = _wallpaper ?? _settings.Picture, walls = _settings.WallPicture;
+        Live(ref _gpu.FloorVideo, floor);
+        Live(ref _gpu.WallVideo, walls);
+        // Windows' wallpaper is read under a video too: it is there until the first frame, or if the video cannot be played
+        Task.Run(() => (Shell.Wallpaper(w, h, Video.Is(floor) ? null : floor), Video.Is(walls) ? null : Shell.WallPicture(walls))).ContinueWith(t =>
         {
             if (asked != _wallpaperAsked) return;       // a later one is on its way, or already here
-            _gpu.Floor?.Dispose(); _gpu.FloorBlurred?.Dispose();
-            (_gpu.Floor, _gpu.FloorBlurred) = (_gpu.Upload(t.Result.Floor), _gpu.Upload(t.Result.Blurred));
+            var ((picture, blurred), strip) = t.Result;
+            _gpu.Floor?.Dispose(); _gpu.FloorBlurred?.Dispose(); _gpu.Walls?.Dispose();
+            (_gpu.Floor, _gpu.FloorBlurred, _gpu.Walls) = (_gpu.Upload(picture), _gpu.Upload(blurred), strip is null ? null : _gpu.Upload(strip));
             Wake();
         }, TaskScheduler.FromCurrentSynchronizationContext());
+
+        void Live(ref Video? now, string? file)
+        {
+            if (!Video.Is(file) || !File.Exists(file)) file = null;
+            if (now?.File == file) return;
+            now?.Dispose();
+            now = file is null ? null : _gpu.Play(file);
+        }
     }
+
+    /// <summary>The videos' next frames. They stand still while other windows cover the whole desktop.</summary>
+    bool VideosMove()
+    {
+        bool moved = false;
+        foreach (var v in new[] { _gpu.FloorVideo, _gpu.WallVideo })
+        {
+            if (v is null) continue;
+            moved |= v.Next();
+            if (v.Failed && _cannotPlay != v.File) { _cannotPlay = v.File; Say($"Windows can't play {Path.GetFileName(v.File)}", 6); }
+        }
+        return moved;
+    }
+    string? _cannotPlay;
 
     // ---------- on the desktop ----------
 
@@ -173,6 +218,12 @@ sealed partial class RoomWindow : Form
 
     void Slow()
     {
+        if (_gpu.FloorVideo is not null || _gpu.WallVideo is not null)
+        {
+            bool hidden = _script is null && (!Visible || !Shell.Seen(Handle, RectangleToScreen(ClientRectangle)));       // a test runs under other windows
+            _gpu.FloorVideo?.Pause(hidden);
+            _gpu.WallVideo?.Pause(hidden);
+        }
         if (!_windowed && Visible)
         {
             if (!Shell.IsWindow(_owner)) JoinDesktop();
@@ -186,28 +237,36 @@ sealed partial class RoomWindow : Form
         if (_ready && !_awake) Save();
     }
 
+    static bool StartsWithWindows
+    {
+        get { using var key = Registry.CurrentUser.OpenSubKey(Run); return key?.GetValue("BumpTop") is not null; }
+        set
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(Run);
+            if (value) key.SetValue("BumpTop", $"\"{Environment.ProcessPath}\""); else key.DeleteValue("BumpTop", false);
+        }
+    }
+    const string Run = @"Software\Microsoft\Windows\CurrentVersion\Run";
+
     NotifyIcon Tray()
     {
-        const string run = @"Software\Microsoft\Windows\CurrentVersion\Run";
         var menu = new ContextMenuStrip();
         var shown = new ToolStripMenuItem("Show the room", null, (_, _) => { Visible = !Visible; if (Visible && !_windowed) JoinDesktop(); Wake(); });
-        var start = new ToolStripMenuItem("Start with Windows", null, (_, _) =>
-        {
-            using var key = Registry.CurrentUser.CreateSubKey(run);
-            if (key.GetValue("BumpTop") is null) key.SetValue("BumpTop", $"\"{Environment.ProcessPath}\""); else key.DeleteValue("BumpTop");
-        });
-        menu.Items.AddRange([shown, start, new ToolStripMenuItem("How it works", null, (_, _) => { _help = true; Wake(); }), new ToolStripSeparator(), new ToolStripMenuItem("Exit", null, (_, _) => Close())]);
+        var start = new ToolStripMenuItem("Start with Windows", null, (_, _) => StartsWithWindows = !StartsWithWindows);
+        menu.Items.AddRange([shown, start, new ToolStripMenuItem("Settings…", null, (_, _) => ShowSettings()), new ToolStripMenuItem("How it works", null, (_, _) => { _help = true; Wake(); }), new ToolStripSeparator(), new ToolStripMenuItem("Exit", null, (_, _) => Close())]);
         menu.Opening += (_, _) =>
         {
             shown.Checked = Visible;
-            using var key = Registry.CurrentUser.OpenSubKey(run);
-            start.Checked = key?.GetValue("BumpTop") is not null;
+            start.Checked = StartsWithWindows;
         };
         return new NotifyIcon { Icon = Icon.ExtractIcon(Environment.ProcessPath!, 0, SystemInformation.SmallIconSize.Width), Text = "BumpTop", Visible = true, ContextMenuStrip = menu };
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
+        _settingsWindow?.Close();
+        _gpu.FloorVideo?.Dispose(); _gpu.WallVideo?.Dispose();
+        (_gpu.FloorVideo, _gpu.WallVideo) = (null, null);
         if (_ready) Save();
         _slow.Stop(); _fast.Stop();
         _awake = false;
@@ -235,6 +294,7 @@ sealed partial class RoomWindow : Form
         if (_script is not null) Play(dt);
         if (IsDisposed) return;
         HoldOn(dt);
+        VideosMove();
         bool busy = _desk.Advance(dt) | OverlayMoves(dt);
         _desk.Render(DrawOverlay);
         double took = Stopwatch.GetElapsedTime(_last).TotalMilliseconds;
@@ -278,7 +338,7 @@ sealed partial class RoomWindow : Form
     /// <summary>What a test looks at: where every item is, on the screen and in the room.</summary>
     string Dump()
     {
-        var s = new StringBuilder($"frames {_frames} average {_spent / Math.Max(1, _frames):0.00} ms worst {_worst:0.0} ms room {_desk.Physics.Room} moving {_desk.Physics.Moving}\n");
+        var s = new StringBuilder($"frames {_frames} average {_spent / Math.Max(1, _frames):0.00} ms worst {_worst:0.0} ms wallpaper read {_wallpaperAsked} times unit {_desk.Unit:0.00} room {_desk.Physics.Room} moving {_desk.Physics.Moving}\n");
         foreach (var p in _desk.Piles) s.AppendLine($"pile \"{p.Name}\" {p.Items.Count} at {_desk.OnScreen(p.Is):0} {p.Is:0.00} folder {p.Folder}");
         foreach (var i in _desk.Items) s.AppendLine($"{i.Name} | {_desk.OnScreen(i.At):0} | {i.At:0.00} | scale {i.Scale:0.00}{(i.Pile is null ? "" : " piled")}{(i.Pinned ? " pinned" : "")}{(i.Selected ? " selected" : "")}{(i.Away ? " away" : "")}{(i.Picture is null ? " no picture" : "")}");
         (_frames, _spent, _worst) = (0, 0, 0);
@@ -343,7 +403,8 @@ sealed partial class RoomWindow : Form
             window.Post(_ =>
             {
                 if (IsDisposed) return;
-                if (first && icon > 0) _desk.Unit = Math.Clamp(icon * 1.3f / _gpu.Height * 20, 0.5f, 2.2f);
+                if (first && icon > 0) _unit = Math.Clamp(icon * 1.3f / _gpu.Height * 20, 0.5f, 2.2f);
+                if (first) _desk.Unit = _unit * _settings.IconSize;
                 Sync("", home, first);
                 foreach (var (f, files) in open) if (_desk.Piles.Any(p => p.Folder == f)) Sync(f, files, false);
                 if (first) FirstLayout(home.Any(f => f.At is not null));

@@ -391,6 +391,7 @@ sealed partial class RoomWindow
             case Keys.Space when !searching: Do("Look"); break;
             case Keys.Delete: Recycle(ChosenAll(), shift); break;
             case Keys.F1: _help = true; break;
+            case Keys.Oemcomma when ctrl: ShowSettings(); break;
             case Keys.F2: Do("Rename"); break;
             case Keys.F5: Scan(false); break;
             case Keys.Apps: OpenMenu(Chosen.FirstOrDefault() is { } c ? _desk.OnScreen(c.At) : _mouse, Chosen.FirstOrDefault() is { } x ? Whole(x) : ChosenPiles.FirstOrDefault()); break;
@@ -448,6 +449,7 @@ sealed partial class RoomWindow
 
     void Remember()
     {
+        _sized = null;
         _undo.Add(_desk.Capture());
         if (_undo.Count > 40) _undo.RemoveAt(0);
         _redo.Clear();
@@ -653,10 +655,11 @@ sealed partial class RoomWindow
             case "Photo frame": NewFrame(floor); break;
             case "Undo": Undo(); break;
             case "From above": case "At an angle": _desk.TopView = !_desk.TopView; break;
-            case "Wallpaper": _desk.Walls = 0; break;
+            case "Wallpaper": _desk.Walls = _settings.WallPicture is null ? 0 : 3; break;
             case "Dark": _desk.Walls = 1; break;
             case "Light": _desk.Walls = 2; break;
             case "Help": _help = true; break;
+            case "Settings": ShowSettings(); break;
             case "Pin colour": if (item is { Kind: Kind.Note }) { Remember(); item.Colour = (item.Colour + 1) % Desk.NoteColours.Length; _desk.PaintNote(item); } break;
             case "More": WindowsMenu(); break;
             default: throw new InvalidOperationException("no such command: " + what);
@@ -812,7 +815,7 @@ sealed partial class RoomWindow
             _ => [new("New", "\uE710", "", [new("Folder", "\uE8F4", "Folder"), new("Note", "\uE70B", "Note"), new("Photo frame", "\uE8B9", "Photo frame")]),
                   new("Stack", "\uE81E", "", [new("By type", "\uE8FD", "By type"), new("By date", "\uE787", "By date"), new("Tidy up", "\uF0E2", "Tidy up")]),
                   new("Room", "\uE790", "", [new("Wallpaper", "\uE91B", "Wallpaper"), new("Dark", "\uE708", "Dark"), new("Light", "\uE706", "Light"), new(_desk.TopView ? "At an angle" : "From above", "\uE8B0", "From above")]),
-                  More, new("Help", "\uE897", "Help"), new("Undo", "\uE7A7", "Undo")],
+                  More, new("Settings", "\uE713", "Settings"), new("Help", "\uE897", "Help"), new("Undo", "\uE7A7", "Undo")],
         };
     }
 

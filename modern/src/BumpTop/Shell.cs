@@ -227,32 +227,38 @@ static class Shell
         return new Pixels(b, w, h);
     }
 
-    /// <summary>The wallpaper cut to the screen's shape as "Fill" does (or "Span", its part on this screen), and a small blurred copy for the walls.</summary>
-    // ponytail: "Fill" for Fit, Centre and Tile too; draw those when somebody uses them.
+    /// <summary>The main screen's wallpaper, placed as Windows places it (a <paramref name="picture"/> of the room's own fills it), and a small blurred copy for the walls.</summary>
     public static (Pixels Floor, Pixels Blurred) Wallpaper(int width, int height, string? picture = null)
     {
         Bitmap? source = null;
-        string transcoded = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), @"Microsoft\Windows\Themes\TranscodedWallpaper");
-        foreach (string? file in new[] { picture, WallpaperPath(), transcoded })
+        var (path, place, colour) = WindowsWallpaper();
+        foreach (string? file in path.Length == 0 ? [picture] : new[] { picture, path, Path.Combine(Themes, "TranscodedWallpaper") })
         {
             if (!File.Exists(file)) continue;
-            try { source = new Bitmap(new MemoryStream(File.ReadAllBytes(file))); break; }
+            try { source = new Bitmap(new MemoryStream(File.ReadAllBytes(file))); if (file == picture) place = Place.Fill; break; }
             catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException) { }       // a format GDI+ can't read: Windows' own JPEG copy is next
         }
         var floor = new Bitmap(width, height, PixelFormat.Format32bppRgb);
         using (var g = Graphics.FromImage(floor))
         {
-            g.Clear(System.Drawing.SystemColors.Desktop);
+            g.Clear(colour);
             if (source is not null)
             {
                 var screen = System.Windows.Forms.Screen.PrimaryScreen!.Bounds;
-                bool span = picture is null && Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Control Panel\Desktop", "WallpaperStyle", "") is "22";
-                var all = span ? System.Windows.Forms.SystemInformation.VirtualScreen : screen;
-                float zoom = (float)width / screen.Width, scale = Math.Max((float)all.Width / source.Width, (float)all.Height / source.Height) * zoom;
-                float w = source.Width * scale, h = source.Height * scale, wide = all.Width * zoom, high = all.Height * zoom;
+                var all = place == Place.Span ? System.Windows.Forms.SystemInformation.VirtualScreen : screen;
+                float zoom = (float)width / screen.Width, wide = all.Width * zoom, high = all.Height * zoom, across = wide / source.Width, down = high / source.Height;
+                (across, down) = place switch
+                {
+                    Place.Stretch => (across, down),
+                    Place.Centre or Place.Tile => (zoom, zoom),
+                    Place.Fit => (Math.Min(across, down), Math.Min(across, down)),
+                    _ => (Math.Max(across, down), Math.Max(across, down)),
+                };
+                float w = source.Width * across, h = source.Height * down;
                 g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
                 g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
-                g.DrawImage(source, (wide - w) / 2 - (screen.X - all.X) * zoom, (high - h) / 2 - (screen.Y - all.Y) * zoom, w, h);
+                if (place == Place.Tile) for (float y = 0; y < high; y += h) for (float x = 0; x < wide; x += w) g.DrawImage(source, x, y, w, h);
+                else g.DrawImage(source, (wide - w) / 2 - (screen.X - all.X) * zoom, (high - h) / 2 - (screen.Y - all.Y) * zoom, w, h);
             }
         }
         using var small = new Bitmap(160, Math.Max(1, 160 * height / width), PixelFormat.Format32bppRgb);
@@ -296,11 +302,47 @@ static class Shell
         return new Pixels(bytes, bitmap.Width, bitmap.Height);
     }
 
-    static string WallpaperPath()
+    /// <summary>The walls' own picture, whole; null when there is none or it cannot be read.</summary>
+    public static Pixels? WallPicture(string? file)
     {
-        var path = new char[512];
-        SystemParametersInfo(0x73 /* SPI_GETDESKWALLPAPER */, path.Length, path, 0);
-        return new string(path).TrimEnd('\0');
+        if (!File.Exists(file)) return null;
+        try
+        {
+            using var source = new Bitmap(new MemoryStream(File.ReadAllBytes(file)));
+            float scale = Math.Min(1, 8192f / Math.Max(source.Width, source.Height));
+            using var fits = new Bitmap(source, Math.Max(1, (int)(source.Width * scale)), Math.Max(1, (int)(source.Height * scale)));
+            return Read(fits);
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    /// <summary>Is any of the window to be seen? Looked for at points across it.</summary>
+    public static bool Seen(IntPtr window, Rectangle where)
+    {
+        for (int y = 1; y < 12; y++)
+            for (int x = 1; x < 16; x++)
+                if (WindowFromPoint(new(where.X + where.Width * x / 16, where.Y + where.Height * y / 12)) == window) return true;
+        return false;
+    }
+
+    /// <summary>Where Windows keeps its copies of the wallpaper.</summary>
+    public static string Themes => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), @"Microsoft\Windows\Themes");
+
+    enum Place { Centre, Tile, Stretch, Fit, Fill, Span }
+
+    /// <summary>The main screen's picture. Windows 11 sets one for each screen, and what SystemParametersInfo and the
+    /// registry answer may then be the one from before.</summary>
+    static (string Path, Place Place, Color Colour) WindowsWallpaper()
+    {
+        var desktop = (IDesktopWallpaper)Activator.CreateInstance(Type.GetTypeFromCLSID(new("C2CF3110-460E-4fc1-B9D0-8A1C0C9CC4BD"))!)!;
+        desktop.GetPosition(out var place);
+        desktop.GetBackgroundColor(out int colour);
+        desktop.GetMonitorDevicePathCount(out uint screens);
+        for (uint i = 0; i < screens; i++)
+            if (desktop.GetMonitorDevicePathAt(i, out string id) == 0 && desktop.GetMonitorRECT(id, out var r) == 0 && r.Left == 0 && r.Top == 0      // the main one, always at 0, 0
+                && desktop.GetWallpaper(id, out string path) >= 0)
+                return (path ?? "", place, ColorTranslator.FromWin32(colour));
+        return ("", place, ColorTranslator.FromWin32(colour));
     }
 
     /// <summary>"Animation effects" in Windows' accessibility settings.</summary>
@@ -487,7 +529,6 @@ static class Shell
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int RegisterWindowMessage(string name);
     [DllImport("user32.dll")] public static extern bool PeekMessage(out Message m, IntPtr window, uint min, uint max, uint remove);
     [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out int value, int size);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool SystemParametersInfo(int action, int param, [Out] char[] value, int flags);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool SystemParametersInfo(int action, int param, out int value, int flags);
     [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr window);
     [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr window, IntPtr dc);
@@ -527,6 +568,20 @@ static class Shell
     {
         public int cbSize; public uint fMask; public IntPtr hwnd, lpVerb, lpParameters, lpDirectory; public int nShow; public uint dwHotKey;
         public IntPtr hIcon, lpTitle, lpVerbW, lpParametersW, lpDirectoryW, lpTitleW; public POINT ptInvoke;
+    }
+
+    [ComImport, Guid("B92B56A9-8B55-4E14-9A89-0199BBB6F93B"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IDesktopWallpaper
+    {
+        void SetWallpaper();
+        [PreserveSig] int GetWallpaper([MarshalAs(UnmanagedType.LPWStr)] string monitor, [MarshalAs(UnmanagedType.LPWStr)] out string path);
+        [PreserveSig] int GetMonitorDevicePathAt(uint index, [MarshalAs(UnmanagedType.LPWStr)] out string monitor);
+        [PreserveSig] int GetMonitorDevicePathCount(out uint count);
+        [PreserveSig] int GetMonitorRECT([MarshalAs(UnmanagedType.LPWStr)] string monitor, out RECT screen);
+        void SetBackgroundColor();
+        [PreserveSig] int GetBackgroundColor(out int colour);
+        void SetPosition();
+        [PreserveSig] int GetPosition(out Place place);
     }
 
     // A ComImport interface cannot inherit its base's slots, so each one repeats them.

@@ -48,6 +48,7 @@ struct View
     public Matrix4x4 ViewProj;
     /// <summary>How far up the walls the wallpaper goes: as much of the back wall as is seen.</summary>
     public float Reach;
+    public float Shade;
     public Vector3 Eye;
     public float Dim;
     public int WallTheme;
@@ -73,7 +74,7 @@ sealed class Renderer : IDisposable
         public Vector3 Light; public float WallTheme;
         public Vector2 Screen, Room;
         public Vector3 Accent; public float WallH;
-        public float Reach; public Vector3 Unused;
+        public float Reach, Shade; public Vector2 Unused;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -106,13 +107,17 @@ sealed class Renderer : IDisposable
     public int Width { get; private set; }
     public int Height { get; private set; }
 
-    /// <summary>The wallpaper, and a blurred copy for plain walls.</summary>
-    public Tex? Floor, FloorBlurred;
+    /// <summary>The wallpaper, a blurred copy for plain walls, and the walls' own picture; a video goes before the picture.</summary>
+    public Tex? Floor, FloorBlurred, Walls;
+    public Video? FloorVideo, WallVideo;
+
+    public Video Play(string file) => new(_device, _gpu, file);
 
     public Renderer(IntPtr hwnd, int width, int height)
     {
-        D3D11.D3D11CreateDevice(null, DriverType.Hardware, DeviceCreationFlags.BgraSupport, [FeatureLevel.Level_11_0],
-                                out _device!, out _gpu!).CheckError();
+        if (D3D11.D3D11CreateDevice(null, DriverType.Hardware, DeviceCreationFlags.BgraSupport | DeviceCreationFlags.VideoSupport, [FeatureLevel.Level_11_0], out _device!, out _gpu!).Failure)
+            D3D11.D3D11CreateDevice(null, DriverType.Hardware, DeviceCreationFlags.BgraSupport, [FeatureLevel.Level_11_0], out _device!, out _gpu!).CheckError();
+        using (var shared = _device.QueryInterface<ID3D11Multithread>()) shared.SetMultithreadProtected(true);      // the video player decodes on threads of its own
         using var dxgi = _device.QueryInterface<IDXGIDevice1>();
         dxgi.MaximumFrameLatency = 1;       // what the hand does is on screen at the next refresh, not three later
         using var adapter = dxgi.GetAdapter();
@@ -287,11 +292,14 @@ sealed class Renderer : IDisposable
     {
         float reach = view.Room.Length() * 1.12f;
         var lightView = Matrix4x4.CreateLookAt(-Light * 40, Vector3.Zero, new Vector3(0, 0, -1));
+        // the walls carry the floor's sheet on (0), are dark (1) or light (2), or have a picture of their own (3), once it is there
+        var walls = WallVideo?.Frame ?? Walls;
+        int theme = view.WallTheme == 3 && walls is null ? 0 : view.WallTheme;
         var frame = new FrameData
         {
             VP = view.ViewProj, LVP = lightView * Matrix4x4.CreateOrthographic(reach * 2, reach * 2, 1, 80),
-            Cam = view.Eye, Dim = view.Dim, Light = Light, WallTheme = view.WallTheme,
-            Screen = new(Width, Height), Room = view.Room, Accent = view.Accent, WallH = WallHeight, Reach = view.Reach,
+            Cam = view.Eye, Dim = view.Dim, Light = Light, WallTheme = theme,
+            Screen = new(Width, Height), Room = view.Room, Accent = view.Accent, WallH = WallHeight, Reach = theme == 0 ? view.Reach : 0, Shade = view.Shade,
         };
         Set(_frame, frame);
         foreach (int slot in new[] { 0, 1 })
@@ -323,7 +331,8 @@ sealed class Renderer : IDisposable
         if (Floor is not null && FloorBlurred is not null)
         {
             _gpu.OMSetBlendState(null);
-            _gpu.PSSetShaderResource(0, Floor.View);
+            _gpu.PSSetShaderResource(0, (FloorVideo?.Frame ?? Floor).View);
+            if (theme == 3) _gpu.PSSetShaderResource(3, walls!.View);
             _gpu.PSSetShaderResource(2, FloorBlurred.View);
             _gpu.VSSetShader(_roomVS);
             _gpu.PSSetShader(_roomPS);

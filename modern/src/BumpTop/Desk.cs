@@ -92,6 +92,8 @@ sealed class Desk(Renderer gpu, Loader loader, float dpi)
     public int Walls;
     public bool TopView;
     public bool Welcomed;
+    public float Shade = 1;         // how strong the ambient occlusion is
+    public bool Names = true;       // under every icon, or only where the pointer is
     public bool Calm;               // "Animation effects" off in Windows: things go straight to their place
 
     // ---------- the camera ----------
@@ -229,6 +231,13 @@ sealed class Desk(Renderer gpu, Loader loader, float dpi)
     }
 
     /// <summary>The item's size, picture or place among the others changed: its body is made anew.</summary>
+    public void Resize(float unit)
+    {
+        Unit = unit;
+        foreach (var i in Items.ToList()) { Relabel(i, i.Whole); i.Flying = true; if (i.Pile is null) Rebuild(i); }
+        foreach (var p in Piles.ToList()) Rebuild(p);
+    }
+
     public void Rebuild(Item i)
     {
         if (i.Pile is { } p) { Rebuild(p); return; }
@@ -505,7 +514,7 @@ sealed class Desk(Renderer gpu, Loader loader, float dpi)
             bool front = InFrontNow(i), match = Search.Length > 0 && Matches(i);
             busy |= Ease(ref i.Hover, i == Hovered ? 1 : 0, dt * quick) | Ease(ref i.Glow, i.Selected || match ? 1 : i.Pile is { Fanned: false } p && !front ? p.Glow : 0, dt * quick)
                   | Ease(ref i.Fade, Search.Length > 0 && !match ? 1 : 0, dt * quick, 9)
-                  | Ease(ref i.LabelAlpha, front ? Front!.Big is null || Front.Big == i ? 1 : 0 : i.Pile is null ? Dim > 0.5f ? 0 : 1 : i == Hovered && i.Pile.Fanned ? 1 : 0, dt * quick);
+                  | Ease(ref i.LabelAlpha, front ? Front!.Big is null || Front.Big == i ? 1 : 0 : i.Pile is null ? Dim > 0.5f || !Names && i != Hovered && !i.Selected ? 0 : 1 : i == Hovered && i.Pile.Fanned ? 1 : 0, dt * quick);
             if (i.Whole != (front || i == Hovered)) Relabel(i, !i.Whole);
             if (i.Picture is null) continue;
             if (front)
@@ -581,7 +590,7 @@ sealed class Desk(Renderer gpu, Loader loader, float dpi)
         }
         gpu.Render(new View
         {
-            ViewProj = ViewProj, Reach = _reach, Eye = Eye, Dim = Dim, WallTheme = Walls, Room = Physics.Room, Accent = Accent,
+            ViewProj = ViewProj, Reach = _reach, Shade = Shade, Eye = Eye, Dim = Dim, WallTheme = Walls, Room = Physics.Room, Accent = Accent,
         }, _room, _front, overlay);
     }
 

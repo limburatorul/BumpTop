@@ -7,7 +7,9 @@ The Windows desktop as a room: icons are things you pick up, throw, stack and pi
 ## What it does
 
 - **Physics**: drag, throw, or push things along the floor (Shift + drag); they bump into each other. Everything is drawn only while something moves, so a room at rest uses next to no processor time.
-- **Walls**: drag a thing to a wall to pin it there. The wallpaper is one sheet, lying on the floor and folded up the walls, so each wall shows its part in its own perspective; plain dark or light walls are in the menu.
+- **Walls**: drag a thing to a wall to pin it there. By default the wallpaper is one sheet, lying on the floor and folded up the walls, so each wall shows its part in its own perspective.
+- **Wallpapers**: the floor follows Windows (this screen's own picture, also when a slideshow turns) or has a picture or video of its own; so have the walls, or they go on with the floor's, or are plain dark or light. Videos play without sound, and stand still while other windows cover the desktop.
+- **Settings** (tray, right button, or Ctrl+,): the wallpapers, the view, how strong the ambient occlusion is, the icons' size, their names, starting with Windows.
 - **Piles**: draw round things and press P, or stack them by type or date. Double-click a pile to spread it out, turn the wheel over it to leaf through it. A folder can be opened as a pile and closed again.
 - **Notes and photo frames**, a close look at a thing (Space), a view from above.
 - **Search**: just type, and what matches rises.
@@ -22,7 +24,7 @@ It is a window owned by the desktop's own, under every other window. **Windows' 
 
 - Only the main screen becomes a room; icons on other screens stay with Windows.
 - The first time, things stand where Explorer has them. If "Show desktop icons" is off, they are set out in rows by name.
-- The layout is `%APPDATA%\BumpTop\layout.json`, crashes are written to `errors.txt` beside it.
+- The layout is `%APPDATA%\BumpTop\layout.json`, the settings `settings.json` and crashes `errors.txt` beside it.
 
 ## Building
 
@@ -46,6 +48,18 @@ dotnet run --project src\BumpTop -- --window 1600x900 --folder C:\some\copy --da
 
 `--wallpaper file` uses another picture, and `--script file` plays the hand from a text file, taking pictures and writing down where everything is. Its commands are listed in `Program.cs`. **Files in `--folder` are real too**: give it a copy.
 
+## Wallpapers made for the room
+
+Templates are in `assets\wallpaper-templates` (drawn by `assets\make-wallpaper-templates.py` from the room's own geometry, for 16:9).
+
+| For | Size | What is where |
+|---|---|---|
+| Floor | 3840 × 2160 | seen whole, narrower towards the top; the bottom 96 px are under the taskbar |
+| Walls | 7680 × 1200, one strip | left wall 0–1989, back wall 1989–5690, right wall 5690–7680; the floor line is the bottom edge; of the back wall the lower 820 px are seen |
+| Both in one picture | 3840 × 2160 | floor 634–3206 across and 682–2064 down, back wall above it, side walls beside it |
+
+Videos: the same shapes, H.264 .mp4, 30 frames a second, at most 4096 wide (so 3840 × 600 for the walls), ending as they begin.
+
 ## Code
 
 | File | What is in it |
@@ -56,13 +70,15 @@ dotnet run --project src\BumpTop -- --window 1600x900 --folder C:\some\copy --da
 | `Desk.cs` | what is in the room: items, piles, camera, the opened pile, saving and undo |
 | `Physics.cs` | BepuPhysics: bodies, the hand's pull, coming to rest |
 | `Renderer.cs`, `Shaders.hlsl` | Direct3D 11 and Direct2D: the room, shadows, labels |
+| `Settings.cs` | the settings and their window |
+| `Video.cs` | live wallpapers: Media Foundation's player into a Direct3D texture |
 | `Shell.cs` | Explorer: the desktop's items and places, pictures, wallpaper, file operations, context menu |
 
 ## Not there yet
 
 - English only. Screen readers get nothing from the room.
 - Never tried by hand: Show desktop (Win+D), Explorer's menu, dragging to and from other programs, the photo frame, renaming and deleting.
-- Fit, Centre and Tile wallpapers are drawn as Fill.
+- Tried only with "Fill" wallpapers: Fit, Stretch, Tile, Centre and Span follow Windows' rules but were not compared with it. Of videos, only H.264 in .mp4 was tried; other kinds play if Windows has the codec. Animated GIFs show their first picture.
 
 ## Licences
 

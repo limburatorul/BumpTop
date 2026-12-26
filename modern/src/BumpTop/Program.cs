@@ -19,6 +19,7 @@ static class Program
         if (!first) return;
 
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
+        Application.SetColorMode(SystemColorMode.System);
         AppDomain.CurrentDomain.UnhandledException += (_, e) => File.AppendAllText(Path.Combine(data, "errors.txt"), $"{DateTime.Now:u} {e.ExceptionObject}\n\n");
 
         Size? window = Arg("--window")?.Split('x') is [var w, var h] ? new Size(int.Parse(w), int.Parse(h)) : null;

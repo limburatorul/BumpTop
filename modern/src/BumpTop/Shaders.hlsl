@@ -5,10 +5,10 @@ cbuffer Frame : register(b0)
     row_major float4x4 VP;
     row_major float4x4 LVP;
     float3 Cam;      float Dim;          // Dim: 0 = the room as it is, 1 = blurred and darkened behind a grid or preview
-    float3 LightDir; float WallTheme;    // 0 = the wallpaper's colours, 1 = dark, 2 = light
+    float3 LightDir; float WallTheme;    // 0 = the floor's picture goes on, 1 = dark, 2 = light, 3 = a picture of their own
     float2 Screen;   float2 Room;        // pixels; the floor's half width and half depth
     float3 Accent;   float WallH;
-    float  Reach;                        // how far up the walls the wallpaper goes
+    float  Reach;    float Shade;        // how far up the walls the wallpaper goes; how strong the ambient occlusion is
 };
 
 cbuffer Object : register(b1)
@@ -22,6 +22,7 @@ cbuffer Object : register(b1)
 Texture2D Pic : register(t0);
 Texture2D<float> Shadow : register(t1);
 Texture2D Blurred : register(t2);
+Texture2D Strip : register(t3);         // the walls' own picture
 
 SamplerState Smooth : register(s0);      // anisotropic, clamp
 SamplerState Edgeless : register(s1);    // linear, transparent border
@@ -63,6 +64,31 @@ float Lit(float3 p, float3 n, float2 pixel)
     return lit / 16;
 }
 
+// The same for the things: how much of a point's sky is taken by what lies around it. The shadow map says what stands
+// where, seen from the light; every texel round the point is put back in the room and counts when it stands higher.
+// By how much is left out on purpose: icons are thin, and their true occlusion is too faint to be seen.
+float Near(float3 p, float3 n, float2 pixel)
+{
+    float4 l = mul(float4(p, 1), LVP);
+    float3 s = float3(l.x * 0.5 + 0.5, 0.5 - l.y * 0.5, l.z);
+    float3 x = float3(LVP._11, LVP._21, LVP._31), y = float3(LVP._12, LVP._22, LVP._32), z = float3(LVP._13, LVP._23, LVP._33);
+    const float wide = 1.5;
+    float reach = wide * length(x) * 0.5, taken = 0;
+    x /= dot(x, x); y /= dot(y, y); z /= dot(z, z);
+    if (any(s.xy < 0) || any(s.xy > 1)) return 1;
+    const int points = 48;          // on a sunflower's spiral, evenly spread, turned a little from pixel to pixel
+    float turn = Noise(pixel + 37) * 6.2831853;
+    [loop] for (int i = 0; i < points; i++)
+    {
+        float2 o; sincos(turn + i * 2.3999632, o.y, o.x);
+        o *= reach * sqrt((i + 0.5) / points);
+        float3 q = 2 * o.x * x - 2 * o.y * y + (Shadow.SampleLevel(Point, s.xy + o, 0) - s.z) * z;
+        float up = dot(q, n) - 0.02, far = dot(q, q);
+        taken += saturate(up * 12) * saturate(1 - far / (wide * wide));
+    }
+    return 1 - saturate(taken / points * 2.3 * Shade);
+}
+
 // ---------- the room ----------
 
 struct RoomV { float4 pos : SV_Position; float3 world : TEXCOORD0; nointerpolation float3 normal : TEXCOORD1; };
@@ -85,17 +111,8 @@ RoomV RoomVS(uint id : SV_VertexID)
 }
 
 // Ambient occlusion, worked out instead of sampled: the share of a point's sky that a wall standing at distance d takes.
-// The walls count as 4 high, for higher up they give back what they take. In the very corner it is half in truth;
-// a little more is taken here, so the edges are read on a dark or busy picture too.
-float Open(float d) { d = max(d, 0); return lerp(0.34, 1, d / sqrt(d * d + 16)); }
-
-// Light also bounces between the sides, more of it the lighter they are: a corner takes the picture's colour, not grey
-// (the fit of Jimenez et al., "Practical Realtime Strategies for Accurate Indirect Occlusion").
-float3 Bounced(float open, float3 paint)
-{
-    float3 a = 2.0404 * paint - 0.3324, b = -4.7951 * paint + 0.6417, c = 2.7552 * paint + 0.6903;
-    return max(open, ((open * a + b) * open + c) * open);
-}
+// Drawn far stronger than it is in truth (there it is a half in the very corner), to be seen on any picture.
+float Open(float d) { d = max(d, 0); return saturate(1 - 0.92 * Shade * (1 - d / sqrt(d * d + 30))); }
 
 // The wallpaper as one sheet, on the floor and folded up the walls: every wall shows its part in its own perspective.
 // A plane seen from a point is what keeps straight lines straight on each wall and lets two walls meet in the same
@@ -107,11 +124,28 @@ float3 Sheet(float3 p)
     float2 at = float2(p.x, p.z - Room.y) * High / max(High - p.y, 1);
     float wide = 2 * Room.x * High / max(High - Reach, 1), deep = wide * Screen.y / Screen.x;
     float2 uv = float2(at.x / wide + 0.5, at.y / deep + Room.y / Room.x * Screen.x / Screen.y);
+    // a picture is cut to the screen's shape beforehand; a video is not, and fills it here
+    float w, h; Pic.GetDimensions(w, h);
+    float shape = w / h * Screen.y / Screen.x;
+    uv = (uv - 0.5) * float2(min(1, 1 / shape), min(1, shape)) + 0.5;
     return Pic.Sample(Smooth, 1 - abs(1 - abs(uv))).rgb;
 }
 
+// The walls' own picture is one strip, left wall, back wall, right wall, as if they were unfolded, 12 high: a little
+// more than is ever seen. It fills the strip and is centred on it.
+float3 Panorama(float3 p, float3 n)
+{
+    const float High = 12;
+    float round = 4 * Room.y + 2 * Room.x;
+    float at = abs(n.z) > 0.5 ? 2 * Room.y + Room.x + p.x : n.x > 0 ? Room.y - p.z : round - Room.y + p.z;
+    float w, h; Strip.GetDimensions(w, h);
+    float wide = max(round, High * w / h);
+    float2 uv = float2((at - round / 2) / wide, (High / 2 - p.y) / wide * w / h) + 0.5;
+    return Strip.Sample(Smooth, 1 - abs(1 - abs(uv))).rgb;
+}
+
 // The room's own light on the paper, whatever is printed on it: on black this is what the corners' shade is seen in.
-static const float3 Sheen = float3(0.0125, 0.0140, 0.0170);
+static const float3 Sheen = float3(0.0180, 0.0200, 0.0240);
 
 float4 RoomPS(RoomV i) : SV_Target
 {
@@ -121,20 +155,19 @@ float4 RoomPS(RoomV i) : SV_Target
     float3 c;
     if (i.normal.y > 0.5)
     {
-        c = WallTheme < 0.5 ? Sheet(p) : Pic.Sample(Smooth, uv).rgb;
-        float open = Open(Room.x - abs(p.x)) * Open(p.z + Room.y);
-        c = c * Bounced(open, c) + (WallTheme < 0.5 ? Sheen * 0.55 * open * open : 0);
+        c = Sheet(p);
+        float open = Open(Room.x - abs(p.x)) * Open(p.z + Room.y) * Near(p, i.normal, i.pos.xy);
+        c = (c + Sheen * 0.6) * open;
         float r = length(p.xz / Room);
         c *= 1.03 - 0.16 * smoothstep(0.5, 1.45, r);
         c *= lerp(0.40, 1, Lit(p, i.normal, i.pos.xy));
     }
-    else if (WallTheme < 0.5)
+    else if (WallTheme < 0.5 || WallTheme > 2.5)
     {
-        // The picture goes on across the corners.
         float side = abs(i.normal.z) > 0.5 ? Room.x - abs(p.x) : p.z + Room.y;
-        float open = Open(p.y) * Open(side), face = abs(i.normal.x) > 0.5 ? 0.8 : 1;
-        c = Sheet(p);
-        c = (c * Bounced(open, c) + Sheen * open * open) * face * lerp(0.6, 1, Lit(p, i.normal, i.pos.xy));
+        float open = Open(p.y) * Open(side) * Near(p, i.normal, i.pos.xy), face = abs(i.normal.x) > 0.5 ? 0.8 : 1;
+        c = WallTheme < 0.5 ? Sheet(p) : Panorama(p, i.normal);
+        c = (c + Sheen) * open * face * lerp(0.6, 1, Lit(p, i.normal, i.pos.xy));
     }
     else
     {
@@ -146,7 +179,7 @@ float4 RoomPS(RoomV i) : SV_Target
         float3 paper = Blurred.SampleLevel(Smooth, m, 0).rgb;
         c = WallTheme < 1.5 ? float3(0.022, 0.024, 0.03) + paper * 0.03 : float3(0.62, 0.63, 0.66) + paper * 0.08;
         float side = abs(i.normal.z) > 0.5 ? Room.x - abs(p.x) : p.z + Room.y;
-        c *= Bounced(Open(up) * Open(side), c);
+        c *= Open(up) * Open(side) * Near(p, i.normal, i.pos.xy);
         c *= abs(i.normal.x) > 0.5 ? 0.82 : 1;
         c *= lerp(0.18, 1, exp(-up * 0.11));
         c *= lerp(0.6, 1, Lit(p, i.normal, i.pos.xy));
@@ -195,7 +228,7 @@ ThingV BoxVS(uint id : SV_VertexID)
     return o;
 }
 
-float3 Shade(float3 c, ThingV i, float light)
+float3 Shaded(float3 c, ThingV i, float light)
 {
     float3 v = normalize(Cam - i.world), h = normalize(v - LightDir);
     float d = saturate(dot(i.normal, -LightDir));
@@ -220,9 +253,9 @@ float4 CutPS(ThingV i) : SV_Target
         float2 slope = float2(Pic.SampleLevel(Edgeless, i.uv + float2(px.x, 0), 2).a - Pic.SampleLevel(Edgeless, i.uv - float2(px.x, 0), 2).a,
                               Pic.SampleLevel(Edgeless, i.uv + float2(0, px.y), 2).a - Pic.SampleLevel(Edgeless, i.uv - float2(0, px.y), 2).a);
         c += dot(slope, float2(0.5, 0.8)) * 0.16;
-        c = Shade(max(c, 0), i, Lit(i.world, i.normal, i.pos.xy));
+        c = Shaded(max(c, 0), i, Lit(i.world, i.normal, i.pos.xy)) * Near(i.world, i.normal, i.pos.xy);
     }
-    else c = Shade(c * (0.30 + 0.30 * i.level), i, 0.7);
+    else c = Shaded(c * (0.30 + 0.30 * i.level), i, 0.7);
     return float4(c, a * Fx.w);
 }
 
@@ -230,7 +263,8 @@ float4 BoxPS(ThingV i) : SV_Target
 {
     float3 c = i.level > 0.5 ? Pic.Sample(Smooth, i.uv).rgb : Edge.rgb;
     float facing = i.level > 0.5 ? 1 : 0.55 + 0.4 * saturate(i.normal.z + 0.2);
-    return float4(Shade(c * facing, i, i.level > 0.5 ? Lit(i.world, i.normal, i.pos.xy) : 0.6), Fx.w);
+    c = Shaded(c * facing, i, i.level > 0.5 ? Lit(i.world, i.normal, i.pos.xy) : 0.6);
+    return float4(i.level > 0.5 ? c * Near(i.world, i.normal, i.pos.xy) : c, Fx.w);
 }
 
 // ---------- shadow map ----------
