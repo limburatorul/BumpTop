@@ -84,7 +84,18 @@ RoomV RoomVS(uint id : SV_VertexID)
     return o;
 }
 
-float Corner(float d) { return 1 - 0.42 * exp(-max(d, 0) * 1.1); }
+// Ambient occlusion, worked out instead of sampled: the share of a point's sky that a wall standing at distance d takes.
+// The walls count as 4 high, for higher up they give back what they take. In the very corner it is half in truth;
+// a little more is taken here, so the edges are read on a dark or busy picture too.
+float Open(float d) { d = max(d, 0); return lerp(0.34, 1, d / sqrt(d * d + 16)); }
+
+// Light also bounces between the sides, more of it the lighter they are: a corner takes the picture's colour, not grey
+// (the fit of Jimenez et al., "Practical Realtime Strategies for Accurate Indirect Occlusion").
+float3 Bounced(float open, float3 paint)
+{
+    float3 a = 2.0404 * paint - 0.3324, b = -4.7951 * paint + 0.6417, c = 2.7552 * paint + 0.6903;
+    return max(open, ((open * a + b) * open + c) * open);
+}
 
 // The wallpaper as one sheet, on the floor and folded up the walls: every wall shows its part in its own perspective.
 // A plane seen from a point is what keeps straight lines straight on each wall and lets two walls meet in the same
@@ -99,8 +110,8 @@ float3 Sheet(float3 p)
     return Pic.Sample(Smooth, 1 - abs(1 - abs(uv))).rgb;
 }
 
-// A thread of light where two sides meet, so the room is seen on a black wallpaper too, where no shadow shows.
-float Seam(float d) { d = max(d, 0); return 0.018 * exp(-d * 1.3) + 0.045 * exp(-d * 14); }
+// The room's own light on the paper, whatever is printed on it: on black this is what the corners' shade is seen in.
+static const float3 Sheen = float3(0.0125, 0.0140, 0.0170);
 
 float4 RoomPS(RoomV i) : SV_Target
 {
@@ -111,7 +122,8 @@ float4 RoomPS(RoomV i) : SV_Target
     if (i.normal.y > 0.5)
     {
         c = WallTheme < 0.5 ? Sheet(p) : Pic.Sample(Smooth, uv).rgb;
-        c *= Corner(Room.x - abs(p.x)) * Corner(p.z + Room.y) * lerp(1, Corner(Room.y - p.z), 0.3);
+        float open = Open(Room.x - abs(p.x)) * Open(p.z + Room.y);
+        c = c * Bounced(open, c) + (WallTheme < 0.5 ? Sheen * 0.55 * open * open : 0);
         float r = length(p.xz / Room);
         c *= 1.03 - 0.16 * smoothstep(0.5, 1.45, r);
         c *= lerp(0.40, 1, Lit(p, i.normal, i.pos.xy));
@@ -120,8 +132,9 @@ float4 RoomPS(RoomV i) : SV_Target
     {
         // The picture goes on across the corners.
         float side = abs(i.normal.z) > 0.5 ? Room.x - abs(p.x) : p.z + Room.y;
-        c = Sheet(p) * (abs(i.normal.x) > 0.5 ? 0.80 : 0.90) * Corner(p.y) * Corner(side) * lerp(0.6, 1, Lit(p, i.normal, i.pos.xy));
-        c += Seam(p.y) + Seam(side) * 0.6;
+        float open = Open(p.y) * Open(side), face = abs(i.normal.x) > 0.5 ? 0.8 : 1;
+        c = Sheet(p);
+        c = (c * Bounced(open, c) + Sheen * open * open) * face * lerp(0.6, 1, Lit(p, i.normal, i.pos.xy));
     }
     else
     {
@@ -133,7 +146,7 @@ float4 RoomPS(RoomV i) : SV_Target
         float3 paper = Blurred.SampleLevel(Smooth, m, 0).rgb;
         c = WallTheme < 1.5 ? float3(0.022, 0.024, 0.03) + paper * 0.03 : float3(0.62, 0.63, 0.66) + paper * 0.08;
         float side = abs(i.normal.z) > 0.5 ? Room.x - abs(p.x) : p.z + Room.y;
-        c *= Corner(up) * Corner(side);
+        c *= Bounced(Open(up) * Open(side), c);
         c *= abs(i.normal.x) > 0.5 ? 0.82 : 1;
         c *= lerp(0.18, 1, exp(-up * 0.11));
         c *= lerp(0.6, 1, Lit(p, i.normal, i.pos.xy));
