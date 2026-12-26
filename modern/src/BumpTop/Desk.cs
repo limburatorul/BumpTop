@@ -45,6 +45,10 @@ sealed class Item : Solid
     public Quaternion Turn = Quaternion.Identity;
     public float Size, SizeSpeed, Fade, LabelAlpha;
     public bool Flying = true;
+    /// <summary>From it to where it will land, and how it will lie there: for what the hand has taken up (<see cref="Lift"/> 1).</summary>
+    public Vector3 Cast;
+    public Quaternion CastQ = Quaternion.Identity;
+    public float Lift, CastFar;
 
     public bool IsFile => Kind is Kind.File or Kind.Folder;
     public bool Real => IsFile && !Id.StartsWith("::");
@@ -117,7 +121,7 @@ sealed class Desk(Renderer gpu, Loader loader, float dpi)
         Physics.SetRoom(room);
         foreach (var s in Loose.ToList())
             if (s.Body is not null) Physics.Place(s, s.Is, s.IsQ);
-        foreach (var i in Items) if (i.Pinned) i.PinAt = OnWall(i.PinAt, i);
+        foreach (var i in Items) if (i.Pinned) i.PinAt = OnWall(i.PinAt, i, i.PinQ);
     }
 
     void Camera(float dt)
@@ -208,10 +212,10 @@ sealed class Desk(Renderer gpu, Loader loader, float dpi)
         return Quaternion.CreateFromRotationMatrix(new Matrix4x4(x.X, x.Y, x.Z, 0, normal.X, normal.Y, normal.Z, 0, z.X, z.Y, z.Z, 0, 0, 0, 0, 1));
     }
 
-    Vector3 OnWall(Vector3 p, Item i)
+    public Vector3 OnWall(Vector3 p, Item i, Quaternion turn)
     {
         var half = Half(i, i.Scale);
-        var n = Vector3.Transform(Vector3.UnitY, i.PinQ);
+        var n = Vector3.Transform(Vector3.UnitY, turn);
         var room = Physics.Room;
         float y = Math.Clamp(p.Y, half.Z, 14);
         return MathF.Abs(n.Z) > 0.5f ? new(Math.Clamp(p.X, -room.X + half.X, room.X - half.X), y, -room.Y + half.Y)
@@ -251,7 +255,7 @@ sealed class Desk(Renderer gpu, Loader loader, float dpi)
     public void Rebuild(Item i)
     {
         if (i.Pile is { } p) { Rebuild(p); return; }
-        if (i.Pinned) { i.PinAt = OnWall(i.PinAt, i); return; }
+        if (i.Pinned) { i.PinAt = OnWall(i.PinAt, i, i.PinQ); return; }
         if (i.Body is null) return;
         bool held = i.Held; var (goal, turn) = (i.Goal, i.GoalQ);
         Physics.Add(i, Half(i, i.Scale), i.Is, i.IsQ, Physics.Velocity(i));
@@ -280,8 +284,7 @@ sealed class Desk(Renderer gpu, Loader loader, float dpi)
         Physics.Remove(i);
         i.Pinned = true;
         i.PinQ = Facing(facing, Vector3.UnitY);
-        i.PinAt = at;
-        i.PinAt = OnWall(at, i);
+        i.PinAt = OnWall(at, i, i.PinQ);
         i.Flying = true;
     }
 
@@ -485,6 +488,7 @@ sealed class Desk(Renderer gpu, Loader loader, float dpi)
             if (MathF.Abs(f.Scroll - f.ScrollGoal) > 0.001f) { busy = true; foreach (var i in f.Items) i.Flying = true; }
         }
 
+        foreach (var s in Loose) if (s.Lifted) Land(s);
         foreach (var p in Piles)
         {
             busy |= Ease(ref p.Hover, p == Hovered ? 1 : 0, dt * quick) | Ease(ref p.Glow, p.Selected ? 1 : 0, dt * quick);
@@ -545,7 +549,7 @@ sealed class Desk(Renderer gpu, Loader loader, float dpi)
                     if (i.Size != i.Scale) i.Flying = true;
                 }
             }
-            busy |= i.Flying;
+            busy |= i.Flying | Shadow(i, between, dt * quick);
         }
 
         for (int n = _leaving.Count - 1; n >= 0; n--)
@@ -562,6 +566,37 @@ sealed class Desk(Renderer gpu, Loader loader, float dpi)
     }
 
     bool InFrontNow(Item i) => Front is { } f && (f.Big == i || f.Pile is not null && i.Pile == f.Pile);
+
+    /// <summary>
+    /// Where a thing the hand has taken up will land. Its shadow is thrown there: by its likeness, lying as it will lie and
+    /// raised a little along the light, so that when it touches down the shadow is simply its own.
+    /// </summary>
+    void Land(Solid s)
+    {
+        if (s.Body is null) { s.Lifted = false; return; }
+        if (s.Onto is { } onto) (s.LandAt, s.LandQ) = onto;
+        else (s.LandAt, s.LandQ) = (Physics.Falls(s), Quaternion.CreateFromAxisAngle(Vector3.UnitY, Physics.Yaw(s.IsQ)));
+        float above = s.Is.Y - s.LandAt.Y;
+        s.LandFar = s.Onto is { } wall && MathF.Abs(Vector3.Transform(Vector3.UnitY, wall.Turn).Y) < 0.5f ? 0.25f : MathF.Max(0, above) * 0.2f;
+        if (!s.Held && (above < 0.03f || s.Quiet > 10)) s.Lifted = false;
+    }
+
+    bool Shadow(Item i, float between, float dt)
+    {
+        var s = (Solid?)i.Pile ?? i;
+        bool up = s.Lifted && !InFrontNow(i);
+        Vector3 goal = default;
+        if (up)
+        {
+            var level = s.LandQ * Quaternion.Conjugate(Quaternion.Slerp(s.WasQ, s.IsQ, between));
+            goal = s.LandAt + Vector3.Transform(i.At - Vector3.Lerp(s.Was, s.Is, between), level) - i.At;
+            i.CastFar = s.LandFar;
+            i.CastQ = level * i.Turn;
+        }
+        i.Cast = Vector3.Lerp(i.Cast, goal, 1 - MathF.Exp(-22 * dt));
+        if (!up && i.Cast.LengthSquared() < 1e-5f) i.Cast = default;
+        return Ease(ref i.Lift, up ? 1 : 0, dt, 22) | i.Cast != default;
+    }
 
     static void Fly(Item i, Vector3 at, Quaternion turn, float size, float w, float dt, bool land)
     {
@@ -587,11 +622,13 @@ sealed class Desk(Renderer gpu, Loader loader, float dpi)
             {
                 Tex = i.Picture, Cut = !i.Photo && i.IsFile, Half = Half(i, i.Size),
                 World = Matrix4x4.CreateFromQuaternion(i.Turn) * Matrix4x4.CreateTranslation(i.At),
+                Cast = Matrix4x4.CreateFromQuaternion(Quaternion.Slerp(i.Turn, i.CastQ, i.Lift)) * Matrix4x4.CreateTranslation(i.At + i.Cast),
+                Lift = i.Lift, CastFar = i.CastFar * i.Lift, Lowest = pile is null || pile.Items[0] == i,
                 Hover = MathF.Max(i.Hover, pile is { Fanned: false } ? pile.Hover : 0), Glow = Front?.Big == i ? 0 : i.Glow, Fade = i.Fade,
                 Edge = i.Kind == Kind.Note ? NoteColours[i.Colour] * 0.5f : i.Kind == Kind.Frame ? new Vector3(0.05f) : new Vector3(0.62f),
                 Label = i.Label, LabelAlpha = i.LabelAlpha * (1 - i.Fade * 0.7f),
             };
-            if (pile is not null && !pile.Fanned && !InFrontNow(i) && pile.Items[^1] == i)
+            if (pile is not null && !InFrontNow(i) && (pile.Fanned ? pile.Items[pile.Items.Count / 2] == i && (Hovered as Item)?.Pile != pile : pile.Items[^1] == i))
             {
                 d.Label = PileLabel(pile);
                 d.LabelAlpha = 1 - Dim;

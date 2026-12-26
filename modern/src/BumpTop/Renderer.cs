@@ -34,6 +34,12 @@ struct Drawn
 {
     public Tex Tex;
     public Matrix4x4 World;
+    /// <summary>Where it lies as far as its shadow goes: for a thing in the hand (<see cref="Lift"/> 1) where it will land.</summary>
+    public Matrix4x4 Cast;
+    /// <summary>How far up the light from there its shadow is thrown.</summary>
+    public float Lift, CastFar;
+    /// <summary>Alone, or at the bottom of its pile: a pile in the hand marks its landing place once.</summary>
+    public bool Lowest;
     public Vector3 Half;
     public bool Cut;
     public float Hover, Glow, Fade;
@@ -84,7 +90,7 @@ sealed class Renderer : IDisposable
     readonly ID3D11DeviceContext _gpu;
     readonly IDXGISwapChain1 _chain;
     readonly ID3D11VertexShader _roomVS, _cutVS, _boxVS, _shadowVS, _glowVS, _labelVS, _fullVS;
-    readonly ID3D11PixelShader _roomPS, _cutPS, _boxPS, _shadowPS, _glowPS, _labelPS, _behindPS, _finalPS;
+    readonly ID3D11PixelShader _roomPS, _cutPS, _boxPS, _shadowPS, _glowPS, _dropPS, _labelPS, _behindPS, _finalPS;
     readonly ID3D11Buffer _frame, _object;
     readonly ID3D11SamplerState _smooth, _edgeless, _point;
     readonly ID3D11RasterizerState _solid;
@@ -143,8 +149,8 @@ sealed class Renderer : IDisposable
         ID3D11VertexShader VS(string e) => _device.CreateVertexShader(Code(e, "vs_5_0"));
         ID3D11PixelShader PS(string e) => _device.CreatePixelShader(Code(e, "ps_5_0"));
         (_roomVS, _cutVS, _boxVS, _shadowVS, _glowVS, _labelVS, _fullVS) = (VS("RoomVS"), VS("CutVS"), VS("BoxVS"), VS("ShadowVS"), VS("GlowVS"), VS("LabelVS"), VS("FullVS"));
-        (_roomPS, _cutPS, _boxPS, _shadowPS, _glowPS, _labelPS, _behindPS, _finalPS) =
-            (PS("RoomPS"), PS("CutPS"), PS("BoxPS"), PS("ShadowPS"), PS("GlowPS"), PS("LabelPS"), PS("BehindPS"), PS("FinalPS"));
+        (_roomPS, _cutPS, _boxPS, _shadowPS, _glowPS, _dropPS, _labelPS, _behindPS, _finalPS) =
+            (PS("RoomPS"), PS("CutPS"), PS("BoxPS"), PS("ShadowPS"), PS("GlowPS"), PS("DropPS"), PS("LabelPS"), PS("BehindPS"), PS("FinalPS"));
 
         _frame = _device.CreateBuffer((uint)Marshal.SizeOf<FrameData>(), BindFlags.ConstantBuffer, ResourceUsage.Dynamic, CpuAccessFlags.Write);
         _object = _device.CreateBuffer((uint)Marshal.SizeOf<ObjectData>(), BindFlags.ConstantBuffer, ResourceUsage.Dynamic, CpuAccessFlags.Write);
@@ -279,7 +285,7 @@ sealed class Renderer : IDisposable
 
     // ---------- the frame ----------
 
-    static readonly Vector3 Light = Vector3.Normalize(new Vector3(0.62f, -1, 0.42f));      // from the room's far left, so shadows fall towards the viewer
+    public static readonly Vector3 Light = Vector3.Normalize(new Vector3(0.62f, -1, 0.42f));      // from the room's far left, so shadows fall towards the viewer
 
     unsafe void Set<T>(ID3D11Buffer buffer, in T data) where T : unmanaged
     {
@@ -320,7 +326,7 @@ sealed class Renderer : IDisposable
         _gpu.OMSetDepthStencilState(_depthOn);
         _gpu.VSSetShader(_shadowVS);
         _gpu.PSSetShader(_shadowPS);
-        foreach (var t in things) { SetObject(t); _gpu.DrawInstanced(6, 2, 0, 0); }
+        foreach (var t in things) { SetObject(t with { World = t.Cast * Matrix4x4.CreateTranslation(-Light * t.CastFar) }); _gpu.DrawInstanced(6, 2, 0, 0); }
 
         // the room and what is in it
         _gpu.OMSetRenderTargets(_msaaRtv, _depthDsv);
@@ -380,7 +386,7 @@ sealed class Renderer : IDisposable
 
     void SetObject(in Drawn t)
     {
-        Set(_object, new ObjectData { World = t.World, Size = new(t.Half, Layers(t)), Fx = new(t.Hover, t.Glow, t.Fade, 1), Edge = new(t.Edge, 0) });
+        Set(_object, new ObjectData { World = t.World, Size = new(t.Half, Layers(t)), Fx = new(t.Hover, t.Glow, t.Fade, 1), Edge = new(t.Edge, t.Lift) });
         _gpu.PSSetShaderResource(0, t.Tex.View);
     }
 
@@ -399,6 +405,8 @@ sealed class Renderer : IDisposable
         _gpu.OMSetDepthStencilState(_depthRead);
         _gpu.OMSetBlendState(_over);
         _gpu.VSSetShader(_glowVS);
+        _gpu.PSSetShader(_dropPS);
+        foreach (var t in things) if (t.Lift > 0.01f && t.Lowest) { SetObject(t with { World = t.Cast }); _gpu.Draw(6, 0); }
         _gpu.PSSetShader(_glowPS);
         foreach (var t in things) if (t.Glow > 0.01f) { SetObject(t); _gpu.Draw(6, 0); }
 

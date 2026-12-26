@@ -516,12 +516,10 @@ static class Shell
     [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr window, ref POINT p);
     [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr window, uint which);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
-    [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr window);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr window);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, char[] name, int max);
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, out RECT r);
     [DllImport("user32.dll")] public static extern nint GetWindowLongPtr(IntPtr window, int index);
-    [DllImport("user32.dll")] public static extern nint SetWindowLongPtr(IntPtr window, int index, nint value);
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int w, int h, uint flags);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int how);
     [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT p);

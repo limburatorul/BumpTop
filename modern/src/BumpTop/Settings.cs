@@ -159,6 +159,10 @@ sealed partial class RoomWindow
         rest.Tick += (_, _) => { rest.Stop(); SizeIcons(size); };
         Row("Icon size", Slider("Icon size", size, Settings.SmallestIcon, Settings.LargestIcon, v => { size = v; rest.Stop(); rest.Start(); }));
 
+        var even = new Button { Text = "All icons to normal size", AutoSize = true, Margin = new Padding(0, 0, 0, Px(8)) };
+        even.Click += (_, _) => Do("Normal size");      // those made bigger or smaller one by one; the slider is for all
+        Row("", even);
+
         var names = new CheckBox { Text = "Always (otherwise under the pointer)", AccessibleName = "Names always shown", AutoSize = true, Checked = _settings.Names };
         names.CheckedChanged += (_, _) => { _desk.Names = _settings.Names = names.Checked; Wake(); };
         Row("Names", names);

@@ -58,6 +58,7 @@ sealed partial class RoomWindow
         if (_help) { _help = false; return; }
         if (_menu is not null) { if (button == MouseButtons.Left) MenuUp(at, true); else _menu = null; return; }
         if (_drag != Drag.None) return;
+        if (button == MouseButtons.Left && FoldHit(at) is { } fan) { Fan(fan, false); return; }
         _pressed = _desk.Pick(at);
         if (button == MouseButtons.Right)
         {
@@ -86,7 +87,8 @@ sealed partial class RoomWindow
         if (_drag == Drag.Lasso) { if (Vector2.Distance(_lasso[^1], at) > 2) _lasso.Add(at); Wake(); return; }
         if (_drag == Drag.Things) { Wake(); if (!DragOut()) return; }
         if (_drag != Drag.None) return;
-        var over = _desk.Pick(at) is { } i ? Whole(i) : null;
+        if (FoldHit(at) is var fold && fold != _foldOver) { _foldOver = fold; Wake(); }
+        var over = fold is null && _desk.Pick(at) is { } i ? Whole(i) : null;
         if (over != _desk.Hovered) { _desk.Hovered = over; Wake(); }
     }
 
@@ -152,7 +154,7 @@ sealed partial class RoomWindow
             var at = s is Item { Pinned: true } pin ? pin.PinAt : s.Is;
             if (s is Item { Pinned: true } i) { _desk.Free(i, at, i.PinQ); }
             _held.Add((s, lead is Item && from.Y > 3 ? at - from : (at - grip) with { Y = 0 }));
-            (s.Held, s.Goal, s.GoalQ) = (true, s.Is, Quaternion.Identity);
+            (s.Held, s.Lifted, s.Goal, s.GoalQ) = (true, true, s.Is, Quaternion.Identity);
         }
         _desk.Hovered = null;
         _drag = Drag.Things;
@@ -181,13 +183,15 @@ sealed partial class RoomWindow
                 var i = (Item)s;
                 var along = new Vector3(w.Facing.Z != 0 ? offset.X : 0, -offset.Z, w.Facing.X != 0 ? offset.X * -w.Facing.X : 0);
                 if (_held.Count == 1) along = default;
-                (s.Goal, s.GoalQ) = (w.At + along + w.Facing * (s.BodyHalf.Y + 0.05f), Desk.Facing(w.Facing, Vector3.UnitY));
+                (s.Goal, s.GoalQ) = (w.At + along + w.Facing * (s.BodyHalf.Y + 1), Desk.Facing(w.Facing, Vector3.UnitY));
+                s.Onto = (_desk.OnWall(s.Goal, i, s.GoalQ), s.GoalQ);
                 s.Goal = Vector3.Clamp(s.Goal, new(-_desk.Physics.Room.X, 0.5f, -_desk.Physics.Room.Y), new(_desk.Physics.Room.X, 14, _desk.Physics.Room.Y));
                 continue;
             }
-            float lift = shove ? s.BodyHalf.Y + 0.03f : _target is not null ? (_target is Pile t ? t.BodyHalf.Y * 2 : 0.1f) + s.BodyHalf.Y + 0.7f : s.BodyHalf.Y + 1.1f;
+            float lift = shove ? s.BodyHalf.Y + 0.03f : _target is not null ? (_target is Pile t ? t.BodyHalf.Y * 2 : 0.1f) + s.BodyHalf.Y + 1.3f : s.BodyHalf.Y + 1.7f;
             var at = _desk.OnFloor(_mouse, 0.2f) + offset;
             (s.Goal, s.GoalQ) = (_desk.Physics.Inside(at with { Y = lift }, s.BodyHalf), Quaternion.Identity);
+            s.Onto = _desk.Hovered is { Body: not null } o ? (o.Is with { Y = o.Is.Y + o.BodyHalf.Y + s.BodyHalf.Y }, Quaternion.Identity) : null;
         }
     }
 
@@ -200,9 +204,9 @@ sealed partial class RoomWindow
         _desk.Hovered = null;
         foreach (var s in things)
         {
-            s.Held = false;
+            (s.Held, s.Onto) = (false, null);
             var v = _desk.Physics.Velocity(s);
-            if (v.Length() > 55) _desk.Physics.Push(s, v * (55 / v.Length() - 1));     // thrown, but not through a wall
+            if (v.Length() > Physics.Fastest) _desk.Physics.Push(s, v * (Physics.Fastest / v.Length() - 1));
         }
         var (target, wall) = (_target, _wall);
         (_target, _wall) = (null, null);
@@ -638,11 +642,16 @@ sealed partial class RoomWindow
             case "Delete": Recycle(ChosenAll(), false); break;
             case "Bigger": Grow(1.25f); break;
             case "Smaller": Grow(0.8f); break;
+            case "Normal size":
+                foreach (var s in _desk.Loose) s.Selected = s is Pile or Item { IsFile: true };
+                Grow(0);
+                Select(null);
+                break;
             case "Make pile": Remember(); foreach (var p in ChosenPiles.ToList()) if (p.Folder is null) { foreach (var i in p.Items) i.Selected = true; } _desk.MakePile(Chosen.Where(i => i.Kind != Kind.Frame && i.Source == "").ToList(), ""); break;
             case "Tidy": Remember(); Tidy([.. Chosen], true); break;
             case "Tidy up": Remember(); Tidy([.. _desk.Items], false); break;
             case "Spread": _desk.Open(pile!); break;
-            case "Fan out": case "Fan in": pile!.Fanned = !pile.Fanned; foreach (var i in pile.Items) i.Flying = true; break;
+            case "Fan out": case "Fan in": Fan(pile!, !pile!.Fanned); break;
             case "Break": Remember(); _desk.Break(pile!); break;
             case "Close pile": Collapse(pile!); break;
             case "To folder": ToFolder(pile!); break;
@@ -755,7 +764,6 @@ sealed partial class RoomWindow
     /// <summary>A small text box over the room; Enter or a click elsewhere takes what is written, Esc leaves things as they were.</summary>
     void Ask(Rectangle where, string text, bool lines, Vector3? paper, Action<string> done)
     {
-        if (_script is not null) { done(_answer ?? text); return; }
         var box = new TextBox
         {
             Text = text, Multiline = lines, Dock = DockStyle.Fill, BorderStyle = System.Windows.Forms.BorderStyle.None,
@@ -773,7 +781,7 @@ sealed partial class RoomWindow
         var r = RectangleToScreen(where);
         form.Bounds = new(Math.Clamp(r.X, area.Left, area.Right - r.Width), Math.Clamp(r.Y, area.Top, area.Bottom - r.Height), r.Width, r.Height);
         bool over = false;
-        void End(bool take) { if (over) return; over = true; form.Close(); if (take) done(box.Text); Wake(); }
+        void End(bool take) { if (over) return; over = true; string text = box.Text; form.Close(); if (take) done(text); Wake(); }     // closed, the box has only the text it came with
         box.KeyDown += (_, e) =>
         {
             if (e.KeyCode == Keys.Escape) { e.SuppressKeyPress = true; End(false); }
@@ -781,6 +789,7 @@ sealed partial class RoomWindow
         };
         form.Deactivate += (_, _) => End(true);
         form.Show(this);
+        if (_script is not null) { box.Text = _answer ?? text; End(true); return; }
         box.SelectAll();
         form.Activate();
     }
@@ -808,18 +817,34 @@ sealed partial class RoomWindow
         if (Chosen.Count() + ChosenPiles.Count() > 1) return [PileIt, new("Tidy", "\uF0E2", "Tidy"), BiggerIt, DeleteIt, SmallerIt, OpenIt, More];
         return thing switch
         {
+            Item { Pile.Fanned: true } when _desk.Front is null => [OpenIt, LookAt, new("Fan in", "\uE8C6", "Fan in"), DeleteIt, More, RenameIt],
             Item { Kind: Kind.Note } => [new("Write", "\uE70F", "Open"), new("Colour", "\uE790", "Pin colour"), BiggerIt, DeleteIt, SmallerIt],
             Item { Kind: Kind.Frame } => [LookAt, BiggerIt, DeleteIt, SmallerIt],
             Item { Kind: Kind.Folder } => [OpenIt, new("As a pile", "\uE8B9", "As a pile"), BiggerIt, DeleteIt, More, RenameIt, SmallerIt],
             Item => [OpenIt, LookAt, BiggerIt, DeleteIt, More, RenameIt, SmallerIt],
             _ => [new("New", "\uE710", "", [new("Folder", "\uE8F4", "Folder"), new("Note", "\uE70B", "Note"), new("Photo frame", "\uE8B9", "Photo frame")]),
-                  new("Stack", "\uE81E", "", [new("By type", "\uE8FD", "By type"), new("By date", "\uE787", "By date"), new("Tidy up", "\uF0E2", "Tidy up")]),
+                  new("Stack", "\uE81E", "", [new("By type", "\uE8FD", "By type"), new("By date", "\uE787", "By date"), new("Tidy up", "\uF0E2", "Tidy up"), new("Normal size", "\uE9A6", "Normal size")]),
                   new("Room", "\uE790", "", [new("Wallpaper", "\uE91B", "Wallpaper"), new("Dark", "\uE708", "Dark"), new("Light", "\uE706", "Light"), new(_desk.TopView ? "At an angle" : "From above", "\uE8B0", "From above")]),
                   More, new("Settings", "\uE713", "Settings"), new("Help", "\uE897", "Help"), new("Undo", "\uE7A7", "Undo")],
         };
     }
 
     static readonly Entry Sort = new("Sort", "\uE8CB", "", [new("Name", "\uE8D2", "Name"), new("Size", "\uE9D9", "Size"), new("Date", "\uE787", "Date")]);
+
+    void Fan(Pile pile, bool on) { pile.Fanned = on; foreach (var i in pile.Items) i.Flying = true; _foldOver = null; Wake(); }
+
+    Pile? _foldOver;            // the fan whose cross is under the pointer
+    float FoldSize => 15 * _dpi;
+
+    /// <summary>The cross at the end of a fanned-out pile, as the original had it: a click, and the pile is as it was.</summary>
+    Vector2 FoldAt(Pile p)
+    {
+        var last = p.Items[^1];
+        var at = _desk.OnScreen(last.At + new Vector3(_desk.Half(last, last.Size).X, 0, 0)) + new Vector2(FoldSize * 1.7f, 0);
+        return Vector2.Clamp(at, new(FoldSize * 1.3f), new Vector2(_gpu.Width, _gpu.Height) - new Vector2(FoldSize * 1.3f));
+    }
+    IEnumerable<Pile> Fans => _desk.Front is null ? _desk.Piles.Where(p => p.Fanned && p.Items.Count > 0) : [];
+    Pile? FoldHit(Vector2 at) => Fans.FirstOrDefault(p => Vector2.Distance(FoldAt(p), at) < FoldSize * 1.25f);
 
     float Outer => 128 * _dpi;
     float Inner => 42 * _dpi;
@@ -939,6 +964,14 @@ sealed partial class RoomWindow
             }
             pen.FillGeometry(path, Ink(Blue, 0.14f));
             pen.DrawGeometry(path, Ink(new(0.62f, 0.82f, 1, 0.95f)), 2 * _dpi);
+        }
+
+        foreach (var p in Fans)
+        {
+            var at = FoldAt(p);
+            pen.FillEllipse(new Ellipse(at, FoldSize, FoldSize), Ink(p == _foldOver ? Blue : Panel));
+            pen.DrawEllipse(new Ellipse(at, FoldSize, FoldSize), Ink(new(1, 1, 1, 0.45f)), 1.2f * _dpi);
+            Write(pen, "\uE711", 12 * _dpi, at.X - FoldSize, at.Y - FoldSize, FoldSize * 2, FoldSize * 2, White, family: IconFont);
         }
 
         if (_desk.Search.Length > 0)

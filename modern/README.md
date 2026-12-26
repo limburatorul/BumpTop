@@ -6,11 +6,11 @@ The Windows desktop as a room: icons are things you pick up, throw, stack and pi
 
 ## What it does
 
-- **Physics**: drag, throw, or push things along the floor (Shift + drag); they bump into each other. Everything is drawn only while something moves, so a room at rest uses next to no processor time.
+- **Physics**: drag, throw, or push things along the floor (Shift + drag); they bump into each other. The shadow of what is in the hand lies where it will land. Everything is drawn only while something moves, so a room at rest uses next to no processor time.
 - **Walls**: drag a thing to a wall to pin it there. By default the wallpaper is one sheet, lying on the floor and folded up the walls, so each wall shows its part in its own perspective.
 - **Wallpapers**: the floor follows Windows (this screen's own picture, also when a slideshow turns) or has a picture or video of its own; so have the walls, or they go on with the floor's, or are plain dark or light. Videos play without sound, and stand still while other windows cover the desktop.
-- **Settings** (tray, right button, or Ctrl+,): the wallpapers, the view, how strong the ambient occlusion is, the icons' size, their names, starting with Windows.
-- **Piles**: draw round things and press P, or stack them by type or date. Double-click a pile to spread it out, turn the wheel over it to leaf through it. A folder can be opened as a pile and closed again.
+- **Settings** (tray, right button, or Ctrl+,): the wallpapers, the view, how strong the ambient occlusion is, the icons' size, all of them back to normal, their names, starting with Windows.
+- **Piles**: draw round things and press P, or stack them by type or date. Double-click a pile to spread it out, turn the wheel over it to leaf through it. The menu fans it out in a row, with a cross at its end that puts it back as it was. A folder can be opened as a pile and closed again.
 - **Notes and photo frames**, a close look at a thing (Space), a view from above.
 - **Search**: just type, and what matches rises.
 - **Right button**: a round menu; *More* opens Explorer's own.
@@ -20,7 +20,7 @@ F1 shows the same in the app. The rest of the keys: Ctrl+A all, Ctrl+G / Ctrl+S 
 
 ## How it sits on the desktop
 
-It is a window owned by the desktop's own, under every other window. **Windows' icons are only covered, never moved or hidden**: when the room closes, for whatever reason, the usual desktop is there. The files are the real ones, though: renaming, deleting (to the recycle bin; Shift+Del for good) and dropping on a folder do just that.
+It is a window on top of the desktop's own, under every other window, and one row of pixels short of the screen: docks and taskbars hide from a window that fills it. **Windows' icons are only covered, never moved or hidden**: when the room closes, for whatever reason, the usual desktop is there. The files are the real ones, though: renaming, deleting (to the recycle bin; Shift+Del for good) and dropping on a folder do just that.
 
 - Only the main screen becomes a room; icons on other screens stay with Windows.
 - The first time, things stand where Explorer has them. If "Show desktop icons" is off, they are set out in rows by name.
@@ -82,7 +82,7 @@ Videos: the same shapes, H.264 .mp4, 30 frames a second, at most 4096 wide (so 3
 ## Not there yet
 
 - English only. Screen readers get nothing from the room.
-- Never tried by hand: Show desktop (Win+D), Explorer's menu, dragging to and from other programs, the photo frame, renaming and deleting.
+- Never tried by hand: Show desktop (Win+D), Explorer's menu, dragging to and from other programs, the photo frame, deleting.
 - Tried only with "Fill" wallpapers: Fit, Stretch, Tile, Centre and Span follow Windows' rules but were not compared with it. Of videos, only H.264 in .mp4 was tried; other kinds play if Windows has the codec. Animated GIFs show their first picture.
 
 ## Licences

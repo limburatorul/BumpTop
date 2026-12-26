@@ -20,7 +20,6 @@ sealed partial class RoomWindow : Form
     Renderer _gpu = null!;
     Desk _desk = null!;
     float _dpi = 1;
-    IntPtr _owner;
     bool _placing, _awake = true, _ready;
     long _last;
     string _saved = "";
@@ -38,12 +37,18 @@ sealed partial class RoomWindow : Form
         ShowInTaskbar = false;
         AllowDrop = true;
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.Opaque, true);
-        Bounds = window is { } size ? new Rectangle(new Point(40, 40), size) : Screen.PrimaryScreen!.Bounds;
+        Bounds = window is { } size ? new Rectangle(new Point(40, 40), size) : Desktop;
         if (script is null) _tray = Tray();
         _windowed = window is not null;
     }
 
     readonly bool _windowed;
+
+    /// <summary>
+    /// The whole main screen but its lowest row of pixels. A window in front that covers a screen is taken for a game or a
+    /// film: Dock Labs and Windows' own taskbar then go away, and here a click on the desktop would send them away.
+    /// </summary>
+    static Rectangle Desktop { get { var b = Screen.PrimaryScreen!.Bounds; return b with { Height = b.Height - 1 }; } }
 
     protected override bool ShowWithoutActivation => true;
     protected override CreateParams CreateParams
@@ -64,7 +69,7 @@ sealed partial class RoomWindow : Form
         _desk = new Desk(_gpu, new Loader(), _dpi) { Calm = !Shell.AnimationsOn, Shade = _settings.Shade, Names = _settings.Names };
         FitRoom();
         LoadWallpaper();
-        if (!_windowed) JoinDesktop();
+        if (!_windowed) ToDesktop();
         else if (_script is not null) Shell.SetWindowPos(Handle, 1, 0, 0, 0, 0, 0x13);     // a test stays under what the user is doing
 
         Watch(_home, "");
@@ -101,7 +106,7 @@ sealed partial class RoomWindow : Form
     void DisplayChanged(object? s, EventArgs e)
     {
         if (_windowed) return;
-        Bounds = Screen.PrimaryScreen!.Bounds;
+        Bounds = Desktop;
         LoadWallpaper();
         Wake();
     }
@@ -119,8 +124,8 @@ sealed partial class RoomWindow : Form
 
     void FitRoom()
     {
-        var screen = Screen.FromControl(this);
-        _desk.Fit(_gpu.Width, _gpu.Height, _windowed ? 0 : Math.Max(0, screen.Bounds.Bottom - screen.WorkingArea.Bottom));
+        // what the taskbar or a dock keeps for itself is left free: the floor ends above it
+        _desk.Fit(_gpu.Width, _gpu.Height, _windowed ? 0 : Math.Max(0, Desktop.Bottom - Screen.PrimaryScreen!.WorkingArea.Bottom));
         WriteCard();
     }
 
@@ -179,17 +184,10 @@ sealed partial class RoomWindow : Form
     // ---------- on the desktop ----------
 
     /// <summary>
-    /// The room becomes a window owned by the desktop's own (Frostpane's way): Windows keeps an owned window above its
-    /// owner in the same step that moves the owner, so Show desktop (Win+D) lifts both, without a flicker.
-    /// Windows' icons stay as they are underneath; when the room closes, for whatever reason, they are simply there.
+    /// Right above the desktop's own windows and under all others. Windows' icons stay as they are underneath; when the
+    /// room closes, for whatever reason, they are simply there. Not owned by the desktop's window, tempting as it is:
+    /// that one covers the screen, and Dock Labs looks at the owners too (see <see cref="Desktop"/>).
     /// </summary>
-    void JoinDesktop()
-    {
-        _owner = Shell.FindDesktop().Host;
-        Shell.SetWindowLongPtr(Handle, -8 /* GWLP_HWNDPARENT */, _owner);
-        ToDesktop();
-    }
-
     void ToDesktop()
     {
         _placing = true;
@@ -210,7 +208,7 @@ sealed partial class RoomWindow : Form
                 else { pos->after = Shell.DesktopSpot(Handle); pos->flags &= ~4u; }
             }
             if (m.Msg == 5 /* WM_SIZE */ && m.WParam == 1 /* minimized, by Show desktop */) BeginInvoke(() => Shell.ShowWindow(Handle, 4 /* SW_SHOWNOACTIVATE */));
-            if (m.Msg == TaskbarCreated) JoinDesktop();        // Explorer started again
+            if (m.Msg == TaskbarCreated) ToDesktop();        // Explorer started again
         }
         base.WndProc(ref m);
     }
@@ -226,11 +224,7 @@ sealed partial class RoomWindow : Form
             _gpu.FloorVideo?.Pause(hidden);
             _gpu.WallVideo?.Pause(hidden);
         }
-        if (!_windowed && Visible)
-        {
-            if (!Shell.IsWindow(_owner)) JoinDesktop();
-            else if (!Shell.OnDesktop(Handle)) ToDesktop();
-        }
+        if (!_windowed && Visible && !Shell.OnDesktop(Handle)) ToDesktop();
         if (Environment.TickCount64 > _nextPicture)
         {
             _nextPicture = Environment.TickCount64 + 30_000;
@@ -253,7 +247,7 @@ sealed partial class RoomWindow : Form
     NotifyIcon Tray()
     {
         var menu = new ContextMenuStrip();
-        var shown = new ToolStripMenuItem("Show the room", null, (_, _) => { Visible = !Visible; if (Visible && !_windowed) JoinDesktop(); Wake(); });
+        var shown = new ToolStripMenuItem("Show the room", null, (_, _) => { Visible = !Visible; if (Visible && !_windowed) ToDesktop(); Wake(); });
         var start = new ToolStripMenuItem("Start with Windows", null, (_, _) => StartsWithWindows = !StartsWithWindows);
         menu.Items.AddRange([shown, start, new ToolStripMenuItem("Settings…", null, (_, _) => ShowSettings()), new ToolStripMenuItem("How it works", null, (_, _) => { _help = true; Wake(); }), new ToolStripSeparator(), new ToolStripMenuItem("Exit", null, (_, _) => Close())]);
         menu.Opening += (_, _) =>
@@ -330,6 +324,7 @@ sealed partial class RoomWindow : Form
             case "type": foreach (char c in line[5..]) Typed(c); break;
             case "mods": _script.Mods = Enum.Parse<Keys>(p[1]); break;
             case "do": Do(line[3..]); break;
+            case "answer": _answer = line[7..]; break;
             case "shot": _shot = p[1]; break;
             case "dump": File.WriteAllText(p[1], Dump()); break;
             case "quit": Close(); break;
@@ -341,7 +336,8 @@ sealed partial class RoomWindow : Form
     string Dump()
     {
         var s = new StringBuilder($"frames {_frames} average {_spent / Math.Max(1, _frames):0.00} ms worst {_worst:0.0} ms wallpaper read {_wallpaperAsked} times unit {_desk.Unit:0.00} room {_desk.Physics.Room} moving {_desk.Physics.Moving}\n");
-        foreach (var p in _desk.Piles) s.AppendLine($"pile \"{p.Name}\" {p.Items.Count} at {_desk.OnScreen(p.Is):0} {p.Is:0.00} folder {p.Folder}");
+        foreach (var p in _desk.Piles) s.AppendLine($"pile \"{p.Name}\" {p.Items.Count} at {_desk.OnScreen(p.Is):0} {p.Is:0.00} folder {p.Folder}{(p.Fanned ? $" fanned, cross at {FoldAt(p):0}" : "")}");
+        foreach (var o in _desk.Loose) if (o.Lifted) s.AppendLine($"lifted {(o as Item)?.Name ?? "pile"} at {o.Is:0.00} lands at {o.LandAt:0.00}");
         foreach (var i in _desk.Items) s.AppendLine($"{i.Name} | {_desk.OnScreen(i.At):0} | {i.At:0.00} | scale {i.Scale:0.00}{(i.Pile is null ? "" : " piled")}{(i.Pinned ? " pinned" : "")}{(i.Selected ? " selected" : "")}{(i.Away ? " away" : "")}{(i.Picture is null ? " no picture" : "")}");
         (_frames, _spent, _worst) = (0, 0, 0);
         return s.ToString();

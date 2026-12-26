@@ -60,7 +60,7 @@ sealed partial class RoomWindow
             commands = new { wallpaper = new[] { "--floor", "{floor}", "--walls", "{walls}" } },
             // In the room's own units. The floor's picture has the screen's shape and is as wide as the floor; what is deeper than
             // the floor lies under the taskbar. The walls' is one strip, left, back and right wall, `wall` high.
-            room = new { screen = new[] { _gpu.Width, _gpu.Height }, width = room.X * 2, depth = room.Y * 2, wall = 12, seen = _desk.SeenUp },
+            room = new { screen = new[] { _gpu.Width, _windowed ? _gpu.Height : Screen.PrimaryScreen!.Bounds.Height }, width = room.X * 2, depth = room.Y * 2, wall = 12, seen = _desk.SeenUp },
         };
         try
         {

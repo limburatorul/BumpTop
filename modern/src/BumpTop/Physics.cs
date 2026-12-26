@@ -21,6 +21,15 @@ class Solid
     public Vector3 Goal;
     public Quaternion GoalQ = Quaternion.Identity;
 
+    /// <summary>Taken up by the hand and not down again yet: its shadow lies where it is going to land.</summary>
+    public bool Lifted;
+    /// <summary>Where the hand would put it if it let go now; null when it would simply fall.</summary>
+    public (Vector3 At, Quaternion Turn)? Onto;
+    /// <summary>Where it is going to land, and how far along the light its shadow is thrown from: the farther, the softer.</summary>
+    public Vector3 LandAt;
+    public Quaternion LandQ = Quaternion.Identity;
+    public float LandFar;
+
     /// <summary>Where it last came to a stand, and for how many steps it has stayed about there.</summary>
     public Vector3 StoodAt;
     public Quaternion StoodQ;
@@ -35,7 +44,9 @@ class Solid
 sealed class Physics : IDisposable
 {
     public const float Step = 1 / 120f;
-    const float Lid = 16;
+    /// <summary>The fastest a thing leaves the hand: thrown, but not through a wall.</summary>
+    public const float Fastest = 55;
+    const float Lid = 16, Gravity = 70, Air = 0.55f;      // Air: what is left of a speed after a second
     const int Settled = 90;     // steps: three quarters of a second
 
     readonly BufferPool _pool = new();
@@ -121,6 +132,30 @@ sealed class Physics : IDisposable
     }
 
     public Vector3 Velocity(Solid s) => s.Body is { } b ? _sim.Bodies[b].Velocity.Linear : default;
+
+    /// <summary>Where it would come down if it were let go now, thrown as fast as it is moving: the fall itself, run ahead.</summary>
+    public Vector3 Falls(Solid s)
+    {
+        var (at, v) = (s.Is, Velocity(s));
+        if (v.Length() > Fastest) v *= Fastest / v.Length();
+        float air = MathF.Pow(Air, Step);
+        for (int n = 0; n < 240; n++)
+        {
+            v = (v - new Vector3(0, Gravity * Step, 0)) * air;
+            var next = Inside(at + v * Step, s.BodyHalf);
+            // the floor, or the highest thing under it that it is still above
+            float ground = s.BodyHalf.Y, under = at.Y - s.BodyHalf.Y + 0.05f;
+            foreach (var o in _solids)
+            {
+                float top = o.Is.Y + o.BodyHalf.Y;
+                if (o == s || o.Lifted || top > under || MathF.Abs(o.Is.X - next.X) > o.BodyHalf.X + s.BodyHalf.X || MathF.Abs(o.Is.Z - next.Z) > o.BodyHalf.Z + s.BodyHalf.Z) continue;
+                ground = MathF.Max(ground, top + s.BodyHalf.Y);
+            }
+            if (next.Y <= ground) return next with { Y = ground };
+            at = next;
+        }
+        return at;
+    }
 
     public bool Moving => _solids.Any(s => s.Held || _sim.Bodies[s.Body!.Value].Awake);
 
@@ -225,8 +260,8 @@ sealed class Physics : IDisposable
         public void Initialize(Simulation simulation) { }
         public void PrepareForIntegration(float dt)
         {
-            _gravity = Vector3Wide.Broadcast(new Vector3(0, -70, 0) * dt);
-            _linear = new Vector<float>(MathF.Pow(0.55f, dt));
+            _gravity = Vector3Wide.Broadcast(new Vector3(0, -Gravity, 0) * dt);
+            _linear = new Vector<float>(MathF.Pow(Air, dt));
             _angular = new Vector<float>(MathF.Pow(0.06f, dt));
         }
         public void IntegrateVelocity(Vector<int> bodies, Vector3Wide position, QuaternionWide orientation, BodyInertiaWide inertia, Vector<int> mask, int worker, Vector<float> dt, ref BodyVelocityWide velocity)

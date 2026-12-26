@@ -32,7 +32,7 @@ static class Program
 
 /// <summary>
 /// A test's hand: lines of "wait seconds", "down x y [right]", "move x y", "up", "double x y", "wheel x y notches",
-/// "key Name", "type text", "mods Control", "shot file", "dump file", "quit", fed to the same methods the real mouse calls.
+/// "key Name", "type text", "answer text" (what the next name box is given), "do entry", "mods Control", "shot file", "dump file", "quit", fed to the same methods the real mouse calls.
 /// </summary>
 sealed class Script(string file)
 {

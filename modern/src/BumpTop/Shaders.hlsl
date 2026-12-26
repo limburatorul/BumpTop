@@ -16,7 +16,7 @@ cbuffer Object : register(b1)
     row_major float4x4 World;
     float4 Size;     // half width, half thickness, half depth, number of layers
     float4 Fx;       // hover, glow, faded, opacity
-    float4 Edge;     // the sides' colour; w = 1 when the picture's own colours are used for them
+    float4 Edge;     // the sides' colour; w = 1 in the hand, above all shade: its own shadow is thrown from elsewhere
 };
 
 Texture2D Pic : register(t0);
@@ -253,7 +253,7 @@ float4 CutPS(ThingV i) : SV_Target
         float2 slope = float2(Pic.SampleLevel(Edgeless, i.uv + float2(px.x, 0), 2).a - Pic.SampleLevel(Edgeless, i.uv - float2(px.x, 0), 2).a,
                               Pic.SampleLevel(Edgeless, i.uv + float2(0, px.y), 2).a - Pic.SampleLevel(Edgeless, i.uv - float2(0, px.y), 2).a);
         c += dot(slope, float2(0.5, 0.8)) * 0.16;
-        c = Shaded(max(c, 0), i, Lit(i.world, i.normal, i.pos.xy)) * Near(i.world, i.normal, i.pos.xy);
+        c = Shaded(max(c, 0), i, lerp(Lit(i.world, i.normal, i.pos.xy), 1, Edge.w)) * lerp(Near(i.world, i.normal, i.pos.xy), 1, Edge.w);
     }
     else c = Shaded(c * (0.30 + 0.30 * i.level), i, 0.7);
     return float4(c, a * Fx.w);
@@ -263,8 +263,8 @@ float4 BoxPS(ThingV i) : SV_Target
 {
     float3 c = i.level > 0.5 ? Pic.Sample(Smooth, i.uv).rgb : Edge.rgb;
     float facing = i.level > 0.5 ? 1 : 0.55 + 0.4 * saturate(i.normal.z + 0.2);
-    c = Shaded(c * facing, i, i.level > 0.5 ? Lit(i.world, i.normal, i.pos.xy) : 0.6);
-    return float4(i.level > 0.5 ? c * Near(i.world, i.normal, i.pos.xy) : c, Fx.w);
+    c = Shaded(c * facing, i, i.level > 0.5 ? lerp(Lit(i.world, i.normal, i.pos.xy), 1, Edge.w) : 0.6);
+    return float4(i.level > 0.5 ? c * lerp(Near(i.world, i.normal, i.pos.xy), 1, Edge.w) : c, Fx.w);
 }
 
 // ---------- shadow map ----------
@@ -296,14 +296,22 @@ FlatV GlowVS(uint id : SV_VertexID)
     return o;
 }
 
-float4 GlowPS(FlatV i) : SV_Target
+// The picture's outline, blurred: by a share of its size, read from its copy so many pixels large.
+float Outline(float2 uv, float wide, float pixels)
 {
     float w, h; Pic.GetDimensions(w, h);
-    float level = log2(max(w, h) / 20);
-    float2 px = 0.05 * float2(1, w / h);
+    float2 px = wide * float2(1, w / h);
     float a = 0;
-    [unroll] for (int k = 0; k < 16; k++) a += Pic.SampleLevel(Edgeless, i.uv + Disk[k] * px, level).a;
-    a = saturate(a / 16 * 1.7);
+    [unroll] for (int k = 0; k < 16; k++) a += Pic.SampleLevel(Edgeless, uv + Disk[k] * px, log2(max(w, h) / pixels)).a;
+    return a / 16;
+}
+
+// The place where a thing in the hand will land: its shadow there, plain to see on any picture.
+float4 DropPS(FlatV i) : SV_Target { return float4(0, 0, 0, Outline(i.uv, 0.045, 40) * Edge.w * 0.55); }
+
+float4 GlowPS(FlatV i) : SV_Target
+{
+    float a = saturate(Outline(i.uv, 0.05, 20) * 1.7);
     return float4(Accent * 1.5, a * Fx.y * 0.95);
 }
 
