@@ -124,19 +124,29 @@ sealed class Desk(Renderer gpu, Loader loader, float dpi)
     {
         Spring(ref _top, ref _topSpeed, TopView ? 1 : 0, 7, dt);
         Spring(ref _eyeAway, ref _awaySpeed, _awayGoal, 11, dt);
-        float pitch = Pitch + (MathF.PI / 2 - 0.0005f - Pitch) * _top, aspect = (float)gpu.Width / gpu.Height, tan = MathF.Tan(Fov / 2);
-        _forward = new(0, -MathF.Sin(pitch), -MathF.Cos(pitch));
-        _up = new(0, MathF.Cos(pitch), -MathF.Sin(pitch));
-        // The floor's near corners go to the bottom corners of the screen, above the taskbar.
-        float far = Physics.Room.X / ((0.985f + 0.01f * _top) * tan * aspect);
-        Eye = new Vector3(0, 0, Physics.Room.Y) - _forward * far - _up * (_foot * far * tan) + _eyeAway;
-        var lens = Matrix4x4.CreatePerspectiveFieldOfView(Fov, aspect, 1, 140);
+        (_forward, _up, var home, _reach) = Stand(_top);
+        Eye = home + _eyeAway;
+        var lens = Matrix4x4.CreatePerspectiveFieldOfView(Fov, (float)gpu.Width / gpu.Height, 1, 140);
         ViewProj = Matrix4x4.CreateLookAt(Eye, Eye + _forward, _up) * lens;
-        // Where the top of the screen meets the back wall, from the camera's own place; from above that is the floor's edge.
-        Vector3 home = Eye - _eyeAway, top = _forward + _up * tan;
-        _reach = MathF.Max(0, home.Y - top.Y / top.Z * (home.Z + Physics.Room.Y));
         Matrix4x4.Invert(ViewProj, out _back);
     }
+
+    /// <summary>Where the camera stands, from its usual place (0) to above (1), and how far up the back wall it sees.</summary>
+    (Vector3 Forward, Vector3 Up, Vector3 Home, float Reach) Stand(float above)
+    {
+        float pitch = Pitch + (MathF.PI / 2 - 0.0005f - Pitch) * above, aspect = (float)gpu.Width / gpu.Height, tan = MathF.Tan(Fov / 2);
+        var forward = new Vector3(0, -MathF.Sin(pitch), -MathF.Cos(pitch));
+        var up = new Vector3(0, MathF.Cos(pitch), -MathF.Sin(pitch));
+        // The floor's near corners go to the bottom corners of the screen, above the taskbar.
+        float far = Physics.Room.X / ((0.985f + 0.01f * above) * tan * aspect);
+        var home = new Vector3(0, 0, Physics.Room.Y) - forward * far - up * (_foot * far * tan);
+        // Where the top of the screen meets the back wall; from above that is the floor's edge.
+        var top = forward + up * tan;
+        return (forward, up, home, MathF.Max(0, home.Y - top.Y / top.Z * (home.Z + Physics.Room.Y)));
+    }
+
+    /// <summary>How much of the back wall is seen from the camera's usual place.</summary>
+    public float SeenUp => Stand(0).Reach;
 
     public void Zoom(Vector2 at, float notches)
     {

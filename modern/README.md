@@ -50,6 +50,10 @@ dotnet run --project src\BumpTop -- --window 1600x900 --folder C:\some\copy --da
 
 ## Wallpapers made for the room
 
+**With Display Labs** (Wallpapers › the box button, "New wallpaper for BumpTop"): it shows the room unfolded, places pictures over it, cuts the floor and the walls to this screen's own measures and hands them over. BumpTop leaves those measures on its card, `%APPDATA%\ProtagonistLabs\apps\bumptop.json`; the pictures come back as `BumpTop.exe --floor file --walls file`, which any program can use.
+
+**By hand**:
+
 Templates are in `assets\wallpaper-templates` (drawn by `assets\make-wallpaper-templates.py` from the room's own geometry, for 16:9).
 
 | For | Size | What is where |
@@ -70,6 +74,7 @@ Videos: the same shapes, H.264 .mp4, 30 frames a second, at most 4096 wide (so 3
 | `Desk.cs` | what is in the room: items, piles, camera, the opened pile, saving and undo |
 | `Physics.cs` | BepuPhysics: bodies, the hand's pull, coming to rest |
 | `Renderer.cs`, `Shaders.hlsl` | Direct3D 11 and Direct2D: the room, shadows, labels |
+| `DisplayLabs.cs` | the card Display Labs reads, and the wallpapers it hands over |
 | `Settings.cs` | the settings and their window |
 | `Video.cs` | live wallpapers: Media Foundation's player into a Direct3D texture |
 | `Shell.cs` | Explorer: the desktop's items and places, pictures, wallpaper, file operations, context menu |

@@ -76,6 +76,7 @@ sealed partial class RoomWindow : Form
         wallpaper.Renamed += (_, _) => WallpaperSoon();
         wallpaper.EnableRaisingEvents = true;
         _watchers.Add(wallpaper);
+        WatchAsked();
         Scan(first: true);
 
         Application.Idle += (_, _) => { while (_awake && !Shell.PeekMessage(out Message _, IntPtr.Zero, 0, 0, 0)) Frame(); };
@@ -120,6 +121,7 @@ sealed partial class RoomWindow : Form
     {
         var screen = Screen.FromControl(this);
         _desk.Fit(_gpu.Width, _gpu.Height, _windowed ? 0 : Math.Max(0, screen.Bounds.Bottom - screen.WorkingArea.Bottom));
+        WriteCard();
     }
 
     int _wallpaperAsked;
@@ -430,6 +432,7 @@ sealed partial class RoomWindow : Form
         }
         else if (!placed) Tidy([.. _desk.Items], false);
         _ready = true;
+        TakeWallpaper();
         if (!_desk.Welcomed && _script is null) { _help = true; _desk.Welcomed = true; }
     }
 
