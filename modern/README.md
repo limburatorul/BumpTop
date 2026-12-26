@@ -53,6 +53,8 @@ dotnet run --project src\DeskLabs -- --window 1600x900 --folder C:\some\copy --d
 
 ## Wallpapers made for the room
 
+**With the app**: sixteen rooms, floor and walls in one picture (`assets\wallpapers`, installed in `Wallpapers`). Settings › Floor › Choose… opens on them; leave the walls "Same as the floor".
+
 **With Display Labs**, in a version of it that is not out yet (Wallpapers › the box button, "New wallpaper for Desk Labs"): it shows the room unfolded, places pictures over it, cuts the floor and the walls to this screen's own measures and hands them over. Desk Labs leaves those measures on its card, `%APPDATA%\ProtagonistLabs\apps\desklabs.json`; the pictures come back as `DeskLabs.exe --floor file --walls file`, which any program can use.
 
 **By hand**:

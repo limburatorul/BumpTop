@@ -109,7 +109,8 @@ sealed partial class RoomWindow
                 if (!again && now() is not null) return true;
                 using var pick = new OpenFileDialog
                 {
-                    Title = $"A picture or video for the {whose}", InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),
+                    // our own rooms are whole sheets, floor and walls in one picture: for the floor, with the walls the same
+                    Title = $"A picture or video for the {whose}", InitialDirectory = whose == "floor" ? Path.Combine(AppContext.BaseDirectory, "Wallpapers") : Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),
                     Filter = "Pictures and videos|*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.tif;*.tiff;*.mp4;*.m4v;*.mov;*.wmv;*.avi;*.mkv;*.webm",
                 };
                 if (pick.ShowDialog(form) != DialogResult.OK) return false;

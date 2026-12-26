@@ -10,7 +10,7 @@
     <PlatformTarget>x64</PlatformTarget>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
-    <Version>0.2.0</Version>
+    <Version>0.3.0</Version>
     <Product>Desk Labs</Product>
     <Company>Protagonist Labs</Company>
     <ApplicationIcon>..\..\assets\desklabs.ico</ApplicationIcon>
@@ -25,6 +25,7 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Shaders.hlsl" LogicalName="Shaders.hlsl" />
+    <Content Include="..\..\assets\wallpapers\*.jpg" Link="Wallpapers\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>
