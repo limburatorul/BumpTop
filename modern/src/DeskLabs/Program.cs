@@ -1,4 +1,4 @@
-namespace BumpTop;
+namespace DeskLabs;
 
 static class Program
 {
@@ -6,17 +6,17 @@ static class Program
     /// With no arguments: the room on the desktop. For trying things out without touching it:
     /// --window 1600x900, --folder (shown instead of the desktop), --data (where the layout is kept),
     /// --wallpaper file, --script file (see <see cref="Script"/>).
-    /// --floor file, --walls file: shows these from now on, in the BumpTop that is running if there is one.
+    /// --floor file, --walls file: shows these from now on, in the Desk Labs that is running if there is one.
     /// </summary>
     [STAThread]
     static void Main(string[] args)
     {
         string? Arg(string name) => Array.IndexOf(args, name) is var i && i >= 0 && i + 1 < args.Length ? args[i + 1] : null;
         ApplicationConfiguration.Initialize();
-        string data = Arg("--data") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "BumpTop");
+        string data = Arg("--data") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "DeskLabs");
         Directory.CreateDirectory(data);
 
-        using var one = new Mutex(false, "BumpTop." + Path.GetFullPath(data).ToUpperInvariant().Replace('\\', '/'), out bool first);
+        using var one = new Mutex(false, "DeskLabs." + Path.GetFullPath(data).ToUpperInvariant().Replace('\\', '/'), out bool first);
         if (Arg("--floor") is not null || Arg("--walls") is not null) RoomWindow.AskWallpaper(data, Arg("--floor"), Arg("--walls"));
         if (!first) return;
 

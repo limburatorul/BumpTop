@@ -1,20 +1,21 @@
-﻿; Inno Setup script for BumpTop, modelled on Event Labs'. Build it through build-release.ps1,
+﻿; Inno Setup script for Desk Labs, modelled on Event Labs'. Build it through build-release.ps1,
 ; which publishes the app first and passes the version in.
 
-#define AppName "BumpTop"
-#define AppExe "BumpTop.exe"
+#define AppName "Desk Labs"
+#define AppExe "DeskLabs.exe"
 
 #ifndef AppVersion
-  #define AppVersion "0.1.0"
+  #define AppVersion "0.2.0"
 #endif
 
 [Setup]
 ; Never change AppId: it is what ties an update to the installation it replaces.
-AppId={{D9D8ADF3-E8A6-4245-AFB2-129E16A0E3CD}
+AppId={{1DBFACA2-2486-4FF0-B10A-72E590461D5E}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
 AppPublisher=Protagonist Labs
+AppPublisherURL=https://protagonistlabs.app/desklabs/
 VersionInfoVersion={#AppVersion}
 ; Per machine, in the studio's common folder: installing and every update ask for UAC.
 PrivilegesRequired=admin
@@ -31,8 +32,8 @@ ArchitecturesInstallIn64BitMode=x64compatible
 CloseApplications=force
 RestartApplications=no
 OutputDir=..\publish
-OutputBaseFilename=BumpTop-v{#AppVersion}-setup
-SetupIconFile=..\assets\bumptop.ico
+OutputBaseFilename=DeskLabs-v{#AppVersion}-setup
+SetupIconFile=..\assets\desklabs.ico
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
@@ -60,8 +61,10 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 [Run]
 ; Through explorer.exe, so it runs as the signed-in user: an elevated room would get no drag and drop from Explorer.
 Filename: "{win}\explorer.exe"; Parameters: """{app}\{#AppExe}"""; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent runasoriginaluser
+; An update from inside the app is silent: it opens the room again by itself.
+Filename: "{win}\explorer.exe"; Parameters: """{app}\{#AppExe}"""; Flags: nowait runasoriginaluser; Check: WizardSilent
 
-; The layout in %APPDATA%\BumpTop stays after an uninstall: a later install opens the room as it was.
+; The layout in %APPDATA%\DeskLabs stays after an uninstall: a later install opens the room as it was.
 
 [Code]
 { Asks the running room to close, so it saves where things are; only then stops one that did not. }
@@ -85,4 +88,23 @@ function InitializeUninstall(): Boolean;
 begin
   StopApp();
   Result := True;
+end;
+
+{ An update that ends without installing has already closed the room: open the one that is there again. }
+var
+  Closed, Installed: Boolean;
+
+<event('CurStepChanged')>
+procedure NoteStep(CurStep: TSetupStep);
+begin
+  if CurStep = ssInstall then Closed := True;
+  if CurStep = ssPostInstall then Installed := True;
+end;
+
+procedure DeinitializeSetup();
+var
+  ResultCode: Integer;
+begin
+  if WizardSilent and Closed and not Installed and FileExists(ExpandConstant('{app}\{#AppExe}')) then
+    ExecAsOriginalUser(ExpandConstant('{win}\explorer.exe'), '"' + ExpandConstant('{app}\{#AppExe}') + '"', '', SW_SHOWNORMAL, ewNoWait, ResultCode);
 end;

@@ -3,7 +3,7 @@ using System.Numerics;
 using System.Text;
 using Microsoft.Win32;
 
-namespace BumpTop;
+namespace DeskLabs;
 
 /// <summary>The window: on the desktop, under every other, with the room in it. Frames are drawn only while something moves.</summary>
 sealed partial class RoomWindow : Form
@@ -31,10 +31,9 @@ sealed partial class RoomWindow : Form
         _settings = Settings.Load(SettingsFile);
         _onDesktop = folder is null;
         _home = folder is null ? Shell.UserDesktop : Path.GetFullPath(folder);
-        Text = "BumpTop";
+        Text = "Desk Labs";
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.Manual;
-        ShowInTaskbar = false;
         AllowDrop = true;
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.Opaque, true);
         Bounds = window is { } size ? new Rectangle(new Point(40, 40), size) : Desktop;
@@ -56,7 +55,9 @@ sealed partial class RoomWindow : Form
         get
         {
             var p = base.CreateParams;
-            p.ExStyle |= 0x80;      // WS_EX_TOOLWINDOW: not in Alt+Tab, as the desktop is not
+            // WS_EX_TOOLWINDOW, not WS_EX_APPWINDOW: neither in Alt+Tab nor on the taskbar, as the desktop is not. By hand, as
+            // ShowInTaskbar = false gives the window a hidden owner, and then Setup's request to close never arrives.
+            p.ExStyle = p.ExStyle & ~0x40000 | 0x80;
             return p;
         }
     }
@@ -83,6 +84,7 @@ sealed partial class RoomWindow : Form
         _watchers.Add(wallpaper);
         WatchAsked();
         Scan(first: true);
+        WatchUpdates();
 
         Application.Idle += (_, _) => { while (_awake && !Shell.PeekMessage(out Message _, IntPtr.Zero, 0, 0, 0)) Frame(); };
         // a menu's or a drag's own loop never goes idle: this keeps the room moving meanwhile
@@ -235,11 +237,11 @@ sealed partial class RoomWindow : Form
 
     static bool StartsWithWindows
     {
-        get { using var key = Registry.CurrentUser.OpenSubKey(Run); return key?.GetValue("BumpTop") is not null; }
+        get { using var key = Registry.CurrentUser.OpenSubKey(Run); return key?.GetValue("Desk Labs") is not null; }
         set
         {
             using var key = Registry.CurrentUser.CreateSubKey(Run);
-            if (value) key.SetValue("BumpTop", $"\"{Environment.ProcessPath}\""); else key.DeleteValue("BumpTop", false);
+            if (value) key.SetValue("Desk Labs", $"\"{Environment.ProcessPath}\""); else key.DeleteValue("Desk Labs", false);
         }
     }
     const string Run = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -249,13 +251,15 @@ sealed partial class RoomWindow : Form
         var menu = new ContextMenuStrip();
         var shown = new ToolStripMenuItem("Show the room", null, (_, _) => { Visible = !Visible; if (Visible && !_windowed) ToDesktop(); Wake(); });
         var start = new ToolStripMenuItem("Start with Windows", null, (_, _) => StartsWithWindows = !StartsWithWindows);
-        menu.Items.AddRange([shown, start, new ToolStripMenuItem("Settings…", null, (_, _) => ShowSettings()), new ToolStripMenuItem("How it works", null, (_, _) => { _help = true; Wake(); }), new ToolStripSeparator(), new ToolStripMenuItem("Exit", null, (_, _) => Close())]);
+        var update = new ToolStripMenuItem("", null, (_, _) => UpdateNow(Tell));
+        menu.Items.AddRange([shown, start, new ToolStripMenuItem("Settings…", null, (_, _) => ShowSettings()), update, new ToolStripMenuItem("How it works", null, (_, _) => { _help = true; Wake(); }), new ToolStripSeparator(), new ToolStripMenuItem("Exit", null, (_, _) => Close())]);
         menu.Opening += (_, _) =>
         {
             shown.Checked = Visible;
             start.Checked = StartsWithWindows;
+            update.Text = UpdateLabel;
         };
-        return new NotifyIcon { Icon = Icon.ExtractIcon(Environment.ProcessPath!, 0, SystemInformation.SmallIconSize.Width), Text = "BumpTop", Visible = true, ContextMenuStrip = menu };
+        return new NotifyIcon { Icon = Icon.ExtractIcon(Environment.ProcessPath!, 0, SystemInformation.SmallIconSize.Width), Text = "Desk Labs", Visible = true, ContextMenuStrip = menu };
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
@@ -264,7 +268,7 @@ sealed partial class RoomWindow : Form
         _gpu.FloorVideo?.Dispose(); _gpu.WallVideo?.Dispose();
         (_gpu.FloorVideo, _gpu.WallVideo) = (null, null);
         if (_ready) Save();
-        _slow.Stop(); _fast.Stop();
+        _slow.Stop(); _fast.Stop(); _hourly.Stop();
         _awake = false;
         SystemEvents.UserPreferenceChanged -= PreferenceChanged;
         SystemEvents.DisplaySettingsChanged -= DisplayChanged;

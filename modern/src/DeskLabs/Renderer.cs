@@ -16,7 +16,7 @@ using FeatureLevel = Vortice.Direct3D.FeatureLevel;
 using FillMode = Vortice.Direct3D11.FillMode;
 using Filter = Vortice.Direct3D11.Filter;
 
-namespace BumpTop;
+namespace DeskLabs;
 
 /// <summary>Straight-alpha BGRA rows, top first.</summary>
 sealed record Pixels(byte[] Bgra, int Width, int Height);

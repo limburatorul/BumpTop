@@ -1,8 +1,10 @@
-# BumpTop
+# Desk Labs
 
-The Windows desktop as a room: icons are things you pick up, throw, stack and pin to the walls. A new app in the spirit of [BumpTop](https://github.com/bumptop/bumptop) (2009), written from scratch in C# with Direct3D 11 and BepuPhysics; it contains none of the original's code or artwork.
+BumpTop brought back to life for today's Windows: the desktop is a room, and icons are things you pick up, throw, stack and pin to the walls.
 
-> "BumpTop" is a working title. The original's Apache-2.0 licence doesn't cover its name, so this needs another one before it is made public.
+[BumpTop](https://github.com/bumptop/bumptop) (2009) was bought by Google in 2010 and taken off the market; its source was later opened. Desk Labs is the same idea written from scratch in C#, with Direct3D 11 and BepuPhysics. It contains none of the original's code or artwork, and is not affiliated with Google or with BumpTop's makers.
+
+Page and download: [protagonistlabs.app/desklabs](https://protagonistlabs.app/desklabs/)
 
 ## What it does
 
@@ -14,6 +16,7 @@ The Windows desktop as a room: icons are things you pick up, throw, stack and pi
 - **Notes and photo frames**, a close look at a thing (Space), a view from above.
 - **Search**: just type, and what matches rises.
 - **Right button**: a round menu; *More* opens Explorer's own.
+- **Updates**: it looks for a new version at the start and every hour (Settings turns that off), downloads it and installs it when you say so.
 - **Undo** (Ctrl+Z) puts things back where they were in the room.
 
 F1 shows the same in the app. The rest of the keys: Ctrl+A all, Ctrl+G / Ctrl+S / Ctrl+R bigger / smaller / usual size, Ctrl+T stack by type, Ctrl+N note, Ctrl+Shift+N folder, Ctrl+W break up a pile, Ctrl+5 / Ctrl+6 from above / at an angle, F2 rename, Del recycle.
@@ -24,33 +27,33 @@ It is a window on top of the desktop's own, under every other window, and one ro
 
 - Only the main screen becomes a room; icons on other screens stay with Windows.
 - The first time, things stand where Explorer has them. If "Show desktop icons" is off, they are set out in rows by name.
-- The layout is `%APPDATA%\BumpTop\layout.json`, the settings `settings.json` and crashes `errors.txt` beside it.
+- The layout is `%APPDATA%\DeskLabs\layout.json`, the settings `settings.json` and crashes `errors.txt` beside it.
 
 ## Building
 
 Needs the .NET 10 SDK; the installer also needs Inno Setup 6.
 
 ```powershell
-dotnet run --project src\BumpTop -c Release
+dotnet run --project src\DeskLabs -c Release
 ```
 
 ```powershell
 packaging\build-release.ps1
 ```
 
-The second writes `publish\BumpTop-v<version>-setup.exe`, with .NET inside. `-Sign` signs it with the studio's certificate. The version is in `BumpTop.csproj`. `assets\make-icon.py` draws the icon (Python with numpy and Pillow).
+The second writes `publish\DeskLabs-v<version>-setup.exe`, with .NET inside. `-Sign` signs it with the studio's certificate, and `-Publish -Notes "..."` releases it on GitHub. The version is in `DeskLabs.csproj`. `assets\make-icon.py` draws the icon (Python with numpy and Pillow).
 
 ## Trying things without touching the desktop
 
 ```powershell
-dotnet run --project src\BumpTop -- --window 1600x900 --folder C:\some\copy --data C:\some\data
+dotnet run --project src\DeskLabs -- --window 1600x900 --folder C:\some\copy --data C:\some\data
 ```
 
 `--wallpaper file` uses another picture, and `--script file` plays the hand from a text file, taking pictures and writing down where everything is. Its commands are listed in `Program.cs`. **Files in `--folder` are real too**: give it a copy.
 
 ## Wallpapers made for the room
 
-**With Display Labs** (Wallpapers › the box button, "New wallpaper for BumpTop"): it shows the room unfolded, places pictures over it, cuts the floor and the walls to this screen's own measures and hands them over. BumpTop leaves those measures on its card, `%APPDATA%\ProtagonistLabs\apps\bumptop.json`; the pictures come back as `BumpTop.exe --floor file --walls file`, which any program can use.
+**With Display Labs**, in a version of it that is not out yet (Wallpapers › the box button, "New wallpaper for Desk Labs"): it shows the room unfolded, places pictures over it, cuts the floor and the walls to this screen's own measures and hands them over. Desk Labs leaves those measures on its card, `%APPDATA%\ProtagonistLabs\apps\desklabs.json`; the pictures come back as `DeskLabs.exe --floor file --walls file`, which any program can use.
 
 **By hand**:
 
@@ -76,6 +79,7 @@ Videos: the same shapes, H.264 .mp4, 30 frames a second, at most 4096 wide (so 3
 | `Renderer.cs`, `Shaders.hlsl` | Direct3D 11 and Direct2D: the room, shadows, labels |
 | `DisplayLabs.cs` | the card Display Labs reads, and the wallpapers it hands over |
 | `Settings.cs` | the settings and their window |
+| `Updater.cs`, `Updates.cs` | finding, checking and running a new version's installer; when, and what is said about it. `tests\DeskLabs.Check` checks the refusals |
 | `Video.cs` | live wallpapers: Media Foundation's player into a Direct3D texture |
 | `Shell.cs` | Explorer: the desktop's items and places, pictures, wallpaper, file operations, context menu |
 

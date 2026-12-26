@@ -1,19 +1,19 @@
 using System.Reflection;
 using System.Text.Json;
 
-namespace BumpTop;
+namespace DeskLabs;
 
 /// <summary>
 /// Display Labs cuts wallpapers for this room. It finds the room's measures, and how to hand the pictures over, on the card
-/// every Protagonist Labs app leaves in %APPDATA%\ProtagonistLabs\apps. The pictures come as "BumpTop.exe --floor file
-/// --walls file": a BumpTop that is running already is told by a file in its folder, one that is not starts with them.
+/// every Protagonist Labs app leaves in %APPDATA%\ProtagonistLabs\apps. The pictures come as "DeskLabs.exe --floor file
+/// --walls file": a Desk Labs that is running already is told by a file in its folder, one that is not starts with them.
 /// </summary>
 sealed partial class RoomWindow
 {
     const string Asked = "wallpaper.ask";
     string _card = "";
 
-    /// <summary>For the running BumpTop, or the one about to run: the floor's picture and the walls'.</summary>
+    /// <summary>For the running Desk Labs, or the one about to run: the floor's picture and the walls'.</summary>
     public static void AskWallpaper(string data, string? floor, string? walls)
     {
         string file = Path.Combine(data, Asked);
@@ -55,7 +55,7 @@ sealed partial class RoomWindow
         string apps = _windowed ? _data : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ProtagonistLabs", "apps");
         var card = new
         {
-            schema = 1, updated = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ"), id = "bumptop", name = "BumpTop", version = Assembly.GetExecutingAssembly().GetName().Version!.ToString(3),
+            schema = 1, updated = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ"), id = "desklabs", name = "Desk Labs", version = Assembly.GetExecutingAssembly().GetName().Version!.ToString(3),
             exe = Environment.ProcessPath, data = _data, edition = "free", paid = false,
             commands = new { wallpaper = new[] { "--floor", "{floor}", "--walls", "{walls}" } },
             // In the room's own units. The floor's picture has the screen's shape and is as wide as the floor; what is deeper than
@@ -65,7 +65,7 @@ sealed partial class RoomWindow
         try
         {
             Directory.CreateDirectory(apps);
-            string file = Path.Combine(apps, "bumptop.json");
+            string file = Path.Combine(apps, "desklabs.json");
             File.WriteAllText(file + ".tmp", JsonSerializer.Serialize(card, new JsonSerializerOptions { WriteIndented = true }));
             File.Move(file + ".tmp", file, true);
         }

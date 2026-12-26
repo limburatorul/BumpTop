@@ -2,7 +2,7 @@ using System.Numerics;
 using System.Text.Json;
 using Vortice.Mathematics;
 
-namespace BumpTop;
+namespace DeskLabs;
 
 enum Kind { File, Folder, Note, Frame }
 

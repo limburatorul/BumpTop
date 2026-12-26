@@ -3,7 +3,7 @@ using Vortice.Direct3D;
 using Vortice.Direct3D11;
 using Vortice.DXGI;
 
-namespace BumpTop;
+namespace DeskLabs;
 
 /// <summary>A live wallpaper: a video played round and round, without sound, by Windows' own player (Media Foundation),
 /// decoded by the graphics card straight into a texture.</summary>

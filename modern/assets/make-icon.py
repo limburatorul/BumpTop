@@ -1,4 +1,4 @@
-"""Draws bumptop.ico: the app's own room seen by its own camera, just after its pile was bumped.
+"""Draws desklabs.ico: the app's own room seen by its own camera, just after its pile was bumped.
 Ray-marched, so light and shadow are true. Small sizes get fewer, larger things.   python make-icon.py [preview.png]"""
 import sys
 import numpy as np
@@ -85,4 +85,4 @@ if __name__ == "__main__":
         for i in pictures[:4]:
             z = i.resize((i.width * 4, i.width * 4), Image.NEAREST); sheet.paste(z, (x, 110), z); x += z.width + 8
         sheet.save(sys.argv[1])
-    pictures[-1].save("bumptop.ico", sizes=[i.size for i in pictures], append_images=pictures[:-1])
+    pictures[-1].save("desklabs.ico", sizes=[i.size for i in pictures], append_images=pictures[:-1])

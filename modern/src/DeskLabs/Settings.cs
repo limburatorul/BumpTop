@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace BumpTop;
+namespace DeskLabs;
 
 /// <summary>What is chosen in the settings window. The walls and the view are part of the layout: undo brings them back too.</summary>
 sealed class Settings
@@ -14,6 +14,8 @@ sealed class Settings
     public float Shade { get; set; } = 1;
     public float IconSize { get; set; } = 1;
     public bool Names { get; set; } = true;
+    /// <summary>Looks for new versions by itself.</summary>
+    public bool Updates { get; set; } = true;
 
     public const float SmallestIcon = 0.6f, LargestIcon = 1.8f, DarkestShade = 1.5f;
 
@@ -57,7 +59,7 @@ sealed partial class RoomWindow
         int Px(int at96) => (int)(at96 * _dpi);
         var form = _settingsWindow = new Form
         {
-            Text = "BumpTop settings", Icon = Icon.ExtractIcon(Environment.ProcessPath!, 0, 32), Font = new Font("Segoe UI", 10),
+            Text = "Desk Labs settings", Icon = Icon.ExtractIcon(Environment.ProcessPath!, 0, 32), Font = new Font("Segoe UI", 10),
             FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, StartPosition = FormStartPosition.CenterScreen,
             AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, KeyPreview = true, Padding = new Padding(Px(20), Px(14), Px(20), Px(18)),
         };
@@ -169,6 +171,15 @@ sealed partial class RoomWindow
         var start = new CheckBox { Text = "Start with Windows", AutoSize = true, Checked = StartsWithWindows };
         start.CheckedChanged += (_, _) => StartsWithWindows = start.Checked;
         Row("", start);
+
+        var look = new CheckBox { Text = "Look for new versions and download them", AutoSize = true, Checked = _settings.Updates };
+        look.CheckedChanged += (_, _) => _settings.Updates = look.Checked;
+        Row($"Version {Updater.Current}", look);
+        var update = new Button { Text = UpdateLabel, AutoSize = true, Margin = new Padding(0, 0, 0, Px(4)) };
+        var said = new Label { AutoSize = true, MaximumSize = new Size(Px(440), 0), UseMnemonic = false };
+        update.Click += (_, _) => UpdateNow(text => { if (form.IsDisposed) return; said.Text = text; update.Text = UpdateLabel; });
+        Row("", update);
+        Row("", said);
 
         form.FormClosed += (_, _) =>
         {

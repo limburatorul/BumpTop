@@ -6,7 +6,7 @@ using BepuPhysics.Constraints;
 using BepuUtilities;
 using BepuUtilities.Memory;
 
-namespace BumpTop;
+namespace DeskLabs;
 
 /// <summary>Something with a body: an icon, a paper, a note, or a whole pile.</summary>
 class Solid

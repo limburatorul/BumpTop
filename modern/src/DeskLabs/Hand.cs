@@ -5,7 +5,7 @@ using Vortice.DirectWrite;
 using Vortice.Mathematics;
 using RectF = System.Drawing.RectangleF;
 
-namespace BumpTop;
+namespace DeskLabs;
 
 /// <summary>What the hand does: the mouse, the keyboard, the round menu, and everything drawn flat over the room.</summary>
 sealed partial class RoomWindow
