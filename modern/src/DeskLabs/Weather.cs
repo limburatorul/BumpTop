@@ -27,6 +27,13 @@ sealed record Air(DateTime At, int Index, double Fine, double Coarse)
     public string Words => Index switch { < 20 => "Good", < 40 => "Fair", < 60 => "Moderate", < 80 => "Poor", < 100 => "Very poor", _ => "Extremely poor" };
 }
 
+/// <summary>The wind, in the units used here; <paramref name="From"/> in degrees clockwise from the north.</summary>
+sealed record Wind(DateTime At, int Speed, int Gust, int From)
+{
+    public string Side => new[] { "north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west" }[(int)MathF.Round((From % 360 + 360) % 360 / 45f) % 8];
+    public static string Unit => RegionInfo.CurrentRegion.IsMetric ? "km/h" : "mph";
+}
+
 /// <summary>
 /// Open-Meteo, as Frostpane asks it: no key, no account. It is asked only once the user has typed a place, and only that
 /// place is sent. A place is kept as "name|latitude|longitude".
@@ -79,6 +86,14 @@ static class Weather
     {
         var now = answer.GetProperty("current");
         return new(DateTime.Now, (int)Math.Round(now.GetProperty("european_aqi").GetDouble()), now.GetProperty("pm2_5").GetDouble(), now.GetProperty("pm10").GetDouble());
+    }
+
+    public static async Task<Wind> Wind(string place) { using var doc = await About(place, "current=wind_speed_10m,wind_gusts_10m,wind_direction_10m&wind_speed_unit=" + (RegionInfo.CurrentRegion.IsMetric ? "kmh" : "mph")); return Blows(doc.RootElement); }
+    public static Wind Blows(JsonElement answer)
+    {
+        var now = answer.GetProperty("current");
+        int Whole(string what) => (int)Math.Round(now.GetProperty(what).GetDouble());
+        return new(DateTime.Now, Whole("wind_speed_10m"), Whole("wind_gusts_10m"), Whole("wind_direction_10m"));
     }
 
     public static async Task<Forecast> Ask(string place)

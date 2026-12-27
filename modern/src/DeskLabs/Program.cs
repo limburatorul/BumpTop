@@ -32,7 +32,7 @@ static class Program
 
 /// <summary>
 /// A test's hand: lines of "wait seconds", "down x y [right]", "move x y", "up", "double x y", "wheel x y notches",
-/// "key Name", "type text", "answer text" (what the next name box is given), "do entry", "mods Control", "shot file", "dump file", "track file" (where everything is drawn, frame by frame), "sales file" (an answer of Paddle's, for its widget), "quit", fed to the same methods the real mouse calls.
+/// "key Name", "type text", "answer text" (what the next name box is given), "do entry", "mods Control", "shot file", "patch name" (the next frame that draws only a widget, and all of the room drawn anew: they have to be the same), "dump file", "track file" (where everything is drawn, frame by frame), "sales file" (an answer of Paddle's, for its widget), "answers Widget_name json" (the same for others), "quit", fed to the same methods the real mouse calls.
 /// </summary>
 sealed class Script(string file)
 {

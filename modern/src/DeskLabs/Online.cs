@@ -37,6 +37,26 @@ static class Online
     public static async Task<JsonDocument> Json(string address) => JsonDocument.Parse(await Http.GetStringAsync(address));
 }
 
+/// <summary>The latest earthquakes around a place, newest first: the European-Mediterranean Seismological Centre's list.</summary>
+sealed record Quakes(Quakes.One[] All)
+{
+    public sealed record One(string Id, DateTime Utc, double Size, string Where, double Deep);
+
+    /// <summary>From magnitude 2.5, within 8 degrees: some 900 km.</summary>
+    public static async Task<Quakes> Ask(string place)
+    {
+        var (_, lat, lon) = Weather.Place(place)!.Value;
+        string answer = await Online.Http.GetStringAsync(string.Create(CultureInfo.InvariantCulture, $"https://www.seismicportal.eu/fdsnws/event/1/query?format=json&limit=3&minmag=2.5&maxradius=8&lat={lat:0.0}&lon={lon:0.0}"));
+        if (answer.Length == 0) return new([]);     // "no content": there were none
+        using var doc = JsonDocument.Parse(answer);
+        return Read(doc.RootElement);
+    }
+
+    public static Quakes Read(JsonElement answer) => new([.. answer.GetProperty("features").EnumerateArray().Select(f => f.GetProperty("properties")).Select(p => new One(
+        p.GetProperty("unid").GetString() ?? "", p.GetProperty("time").GetDateTime().ToUniversalTime(), p.GetProperty("mag").GetDouble(),
+        CultureInfo.InvariantCulture.TextInfo.ToTitleCase((p.GetProperty("flynn_region").GetString() ?? "").ToLowerInvariant()), Math.Abs(p.GetProperty("depth").GetDouble())))]);
+}
+
 /// <summary>What one currency costs in another: the European Central Bank's rates, one a working day, through frankfurter.dev.</summary>
 sealed record Rate(string From, string To, double Now, double Before, DateTime Day)
 {

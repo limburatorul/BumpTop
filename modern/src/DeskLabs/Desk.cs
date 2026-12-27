@@ -43,6 +43,10 @@ sealed class Item : Solid
     // a widget: Name says which, Text what was chosen for it (a place, a date, a list, minutes); the rest is gone when the room closes
     // ponytail: a running timer too; keep Until in the layout if one is ever missed over a restart
     public string Shown = "\0";
+    /// <summary>A widget's moving parts: where each is now, and what each last showed and since when; and when it is drawn again to go on moving.</summary>
+    public readonly Dictionary<string, float> Moves = [];
+    public readonly Dictionary<string, (string Is, string Was, double At)> Turns = [];
+    public double DrawnAt, NextAt = double.PositiveInfinity;
     /// <summary>The calendar's month, counted from this one.</summary>
     public int Page;
     public const int MostMinutes = 600;
@@ -834,7 +838,22 @@ sealed class Desk(Renderer gpu, Loader loader, float dpi)
 
     readonly List<Drawn> _room = [], _front = [];
 
-    public void Render(Action<Vortice.Direct2D1.ID2D1DeviceContext> overlay)
+    /// <summary>The part of the screen a thing can change by looking different: itself, its shadow and the shade it gives.</summary>
+    Rectangle Around(Item i)
+    {
+        const float shade = 1.8f;
+        float reach = Half(i, i.Size).Length() + shade;
+        Vector2 low = new(float.MaxValue), high = new(float.MinValue);
+        for (int n = 0; n < 8; n++)
+        {
+            var at = OnScreen(i.At + new Vector3((n & 1) == 0 ? -reach : reach, (n & 2) == 0 ? -reach : reach, (n & 4) == 0 ? -reach : reach));
+            (low, high) = (Vector2.Min(low, at), Vector2.Max(high, at));
+        }
+        return Rectangle.Intersect(new(0, 0, gpu.Width, gpu.Height), Rectangle.FromLTRB((int)low.X - 2, (int)low.Y - 2, (int)high.X + 2, (int)high.Y + 2));
+    }
+
+    /// <param name="only">The widgets that look different, when nothing else in the room has changed; null: all is drawn.</param>
+    public void Render(Action<Vortice.Direct2D1.ID2D1DeviceContext> overlay, IEnumerable<Item>? only = null)
     {
         _room.Clear(); _front.Clear();
         foreach (var i in Items.Concat(_leaving))
@@ -861,7 +880,7 @@ sealed class Desk(Renderer gpu, Loader loader, float dpi)
         gpu.Render(new View
         {
             ViewProj = ViewProj, Reach = _reach, Shade = Shade, Eye = Eye, Dim = Dim, WallTheme = Walls, Room = Physics.Room, Accent = Accent,
-        }, _room, _front, overlay);
+        }, _room, _front, only is null ? [] : [.. only.Select(Around).Where(r => r is { Width: > 0, Height: > 0 })], overlay);
     }
 
     public static readonly Vector3 Accent = new(0.09f, 0.50f, 1f);
@@ -980,9 +999,10 @@ sealed class Desk(Renderer gpu, Loader loader, float dpi)
         var w = Widgets.Of(i.Name)!;
         float sharp = Sharp(i);
         string shows = $"{w.Shows(i)}|{sharp}";
-        if (shows == i.Shown) return false;
+        if (shows == i.Shown && WidgetArt.Now < i.NextAt) return false;
         i.Shown = shows;
         var old = i.Picture;
+        Widgets.Calm = Calm;
         i.Picture = Widgets.Paint(i, w, sharp);
         old?.Dispose();
         var shape = w.Sheet(i) / 512;

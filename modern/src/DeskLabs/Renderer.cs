@@ -93,8 +93,8 @@ sealed class Renderer : IDisposable
     readonly ID3D11PixelShader _roomPS, _cutPS, _boxPS, _shadowPS, _glowPS, _dropPS, _labelPS, _behindPS, _finalPS;
     readonly ID3D11Buffer _frame, _object;
     readonly ID3D11SamplerState _smooth, _edgeless, _point;
-    readonly ID3D11RasterizerState _solid;
-    readonly ID3D11DepthStencilState _depthOn, _depthRead, _depthOff;
+    readonly ID3D11RasterizerState _solid, _patch;
+    readonly ID3D11DepthStencilState _depthOn, _depthRead, _depthOff, _depthReset;
     readonly ID3D11BlendState _coverage, _over, _premultiplied;
     readonly ID3D11DepthStencilView _shadowDsv;
     readonly ID3D11ShaderResourceView _shadowSrv;
@@ -162,6 +162,8 @@ sealed class Renderer : IDisposable
         _point = Sampler(Filter.MinMagMipPoint, TextureAddressMode.Clamp);
 
         _solid = _device.CreateRasterizerState(new RasterizerDescription(CullMode.None, FillMode.Solid) { MultisampleEnable = true, DepthClipEnable = true });
+        _patch = _device.CreateRasterizerState(new RasterizerDescription(CullMode.None, FillMode.Solid) { MultisampleEnable = true, DepthClipEnable = true, ScissorEnable = true });
+        _depthReset = _device.CreateDepthStencilState(new DepthStencilDescription(true, DepthWriteMask.All, ComparisonFunction.Always));
         ID3D11DepthStencilState Depth(bool on, bool write) => _device.CreateDepthStencilState(
             new DepthStencilDescription(on, write ? DepthWriteMask.All : DepthWriteMask.Zero, ComparisonFunction.LessEqual));
         (_depthOn, _depthRead, _depthOff) = (Depth(true, true), Depth(true, false), Depth(false, false));
@@ -303,7 +305,8 @@ sealed class Renderer : IDisposable
         _gpu.Unmap(buffer, 0);
     }
 
-    public void Render(in View view, List<Drawn> things, List<Drawn> front, Action<ID2D1DeviceContext> overlay)
+    /// <param name="only">The parts of the screen where something changed; the rest stays as the last frame left it. None: all of it is drawn.</param>
+    public void Render(in View view, List<Drawn> things, List<Drawn> front, IReadOnlyList<Rectangle> only, Action<ID2D1DeviceContext> overlay)
     {
         float reach = view.Room.Length() * 1.12f;
         var lightView = Matrix4x4.CreateLookAt(-Light * 40, Vector3.Zero, new Vector3(0, 0, -1));
@@ -339,21 +342,28 @@ sealed class Renderer : IDisposable
 
         // the room and what is in it
         _gpu.OMSetRenderTargets(_msaaRtv, _depthDsv);
-        _gpu.ClearDepthStencilView(_depthDsv, DepthStencilClearFlags.Depth, 1, 0);
-        _gpu.ClearRenderTargetView(_msaaRtv, new Color4(0, 0, 0, 1));
-        _gpu.RSSetViewport(0, 0, Width, Height);
         _gpu.PSSetShaderResource(1, _shadowSrv);
-        if (Floor is not null && FloorBlurred is not null)
+        if (only.Count == 0)
         {
-            _gpu.OMSetBlendState(null);
-            _gpu.PSSetShaderResource(0, (FloorVideo?.Frame ?? Floor).View);
-            if (theme == 3) _gpu.PSSetShaderResource(3, walls!.View);
-            _gpu.PSSetShaderResource(2, FloorBlurred.View);
-            _gpu.VSSetShader(_roomVS);
-            _gpu.PSSetShader(_roomPS);
-            _gpu.Draw(30, 0);
+            _gpu.ClearDepthStencilView(_depthDsv, DepthStencilClearFlags.Depth, 1, 0);
+            _gpu.ClearRenderTargetView(_msaaRtv, new Color4(0, 0, 0, 1));
+            _gpu.RSSetViewport(0, 0, Width, Height);
+            DrawRoom(things, frame, theme, walls);
         }
-        DrawThings(things, frame);
+        foreach (var part in only)
+        {
+            _gpu.RSSetState(_patch);
+            _gpu.RSSetScissorRect(part.X, part.Y, part.Width, part.Height);
+            // clearing knows no scissors: everything there is put as far away as can be
+            _gpu.RSSetViewport(0, 0, Width, Height, 1, 1);
+            _gpu.OMSetDepthStencilState(_depthReset);
+            _gpu.VSSetShader(_fullVS);
+            _gpu.PSSetShader(null);
+            _gpu.Draw(3, 0);
+            _gpu.RSSetViewport(0, 0, Width, Height);
+            DrawRoom(things, frame, theme, walls);
+        }
+        _gpu.RSSetState(_solid);
         _gpu.ResolveSubresource(_flat, 0, _msaa, 0, Hdr);
 
         // the things in front of a blurred room
@@ -379,6 +389,22 @@ sealed class Renderer : IDisposable
         overlay(Pen);
         Pen.EndDraw().CheckError();
         Pen.Target = null;
+    }
+
+    void DrawRoom(List<Drawn> things, in FrameData frame, int theme, Tex? walls)
+    {
+        _gpu.OMSetDepthStencilState(_depthOn);
+        if (Floor is not null && FloorBlurred is not null)
+        {
+            _gpu.OMSetBlendState(null);
+            _gpu.PSSetShaderResource(0, (FloorVideo?.Frame ?? Floor).View);
+            if (theme == 3) _gpu.PSSetShaderResource(3, walls!.View);
+            _gpu.PSSetShaderResource(2, FloorBlurred.View);
+            _gpu.VSSetShader(_roomVS);
+            _gpu.PSSetShader(_roomPS);
+            _gpu.Draw(30, 0);
+        }
+        DrawThings(things, frame);
     }
 
     void Full(ID3D11PixelShader shader, ID3D11ShaderResourceView picture)

@@ -62,7 +62,7 @@ sealed class Player
             if (string.IsNullOrEmpty(title) || !File.Exists(list)) return null;
             using var said = System.Text.Json.JsonDocument.Parse(File.ReadAllText(list));
             if (!said.RootElement.TryGetProperty("current", out var current) || current.GetString() != title[..Math.Min(title.Length, 300)] || !said.RootElement.TryGetProperty("cover", out _)) return null;
-            return Square(new MemoryStream(File.ReadAllBytes(Path.Combine(Glaze, "cover.jpg"))));
+            return Whole(new MemoryStream(File.ReadAllBytes(Path.Combine(Glaze, "cover.jpg"))));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidOperationException) { return null; }     // being written just now
     }
@@ -73,22 +73,24 @@ sealed class Player
         if (stream.Size is 0 or > 16 << 20) return null;
         using var bytes = new MemoryStream();
         await stream.AsStreamForRead().CopyToAsync(bytes);
-        return Square(bytes);
+        return Whole(bytes);
     }
 
-    static Pixels? Square(MemoryStream bytes)
+    /// <summary>The picture in its own proportions, cut only where it is wider than a video's or as narrow the other way.</summary>
+    static Pixels? Whole(MemoryStream bytes)
     {
         try
         {
             using var whole = new Bitmap(bytes);
-            int side = Math.Min(whole.Width, whole.Height), size = Math.Min(side, 1024);
-            using var square = new Bitmap(size, size, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
-            using (var g = Graphics.FromImage(square))
+            int w = Math.Min(whole.Width, whole.Height * 16 / 9), h = Math.Min(whole.Height, whole.Width * 16 / 9);
+            float less = Math.Min(1, 1280f / Math.Max(w, h));
+            using var cover = new Bitmap(Math.Max(1, (int)(w * less)), Math.Max(1, (int)(h * less)), System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+            using (var g = Graphics.FromImage(cover))
             {
                 g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
-                g.DrawImage(whole, new Rectangle(0, 0, size, size), new Rectangle((whole.Width - side) / 2, (whole.Height - side) / 2, side, side), GraphicsUnit.Pixel);
+                g.DrawImage(whole, new Rectangle(0, 0, cover.Width, cover.Height), new Rectangle((whole.Width - w) / 2, (whole.Height - h) / 2, w, h), GraphicsUnit.Pixel);
             }
-            return Shell.Read(square);
+            return Shell.Read(cover);
         }
         catch (Exception ex) when (ex is ArgumentException or ExternalException or OutOfMemoryException) { return null; }        // GDI+'s ways of saying it is no picture
     }
@@ -108,6 +110,30 @@ static class Volume
 
     public static void Set(float level) => Use(v => { var no = Guid.Empty; v.SetMasterVolumeLevelScalar(Math.Clamp(level, 0, 1), ref no); if (level > 0) v.SetMute(false, ref no); return true; });
     public static void Mute(bool on) => Use(v => { var no = Guid.Empty; v.SetMute(on, ref no); return true; });
+
+    /// <summary>How loud it is right now, on the left and on the right, from 0 to 1; null when that can't be told.</summary>
+    public static Func<(float Left, float Right)?>? Meter()
+    {
+        try
+        {
+            var all = (IMMDeviceEnumerator)new MMDeviceEnumerator();
+            var id = typeof(IAudioMeterInformation).GUID;
+            if (all.GetDefaultAudioEndpoint(0, 1, out var speakers) != 0 || speakers.Activate(ref id, 23, IntPtr.Zero, out object meter) != 0) return null;
+            var heard = (IAudioMeterInformation)meter;
+            if (heard.GetMeteringChannelCount(out int channels) != 0 || channels is < 1 or > 32) return null;
+            var peaks = new float[channels];
+            return () => heard.GetChannelsPeakValues(channels, peaks) == 0 ? (peaks[0], peaks[Math.Min(1, channels - 1)]) : null;
+        }
+        catch (COMException) { return null; }     // unplugged just now
+    }
+
+    [ComImport, Guid("C02216F6-8C67-4B5B-9D00-D008E73E0064"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IAudioMeterInformation
+    {
+        [PreserveSig] int GetPeakValue(out float peak);
+        [PreserveSig] int GetMeteringChannelCount(out int channels);
+        [PreserveSig] int GetChannelsPeakValues(int channels, [Out, MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 0)] float[] peaks);
+    }
 
     static T? Use<T>(Func<IAudioEndpointVolume, T> what)
     {

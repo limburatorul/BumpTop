@@ -13,6 +13,7 @@ sealed partial class RoomWindow
     void WatchWidgets()
     {
         _desk.Widgets.HasKey = () => File.Exists(PaddleKey);
+        _desk.Widgets.ToPointer = ToPointer;
         _tick.Tick += (_, _) =>
         {
             _tick.Interval = 1010 - DateTime.Now.Millisecond;       // right after the second turns, so a clock's hand doesn't skip
@@ -27,15 +28,17 @@ sealed partial class RoomWindow
         var there = _desk.Items.Where(i => i.Kind == Kind.Widget).ToList();
         if (there.Count == 0) return;
         foreach (var i in there) if (i.Until is not null && i.Left <= TimeSpan.Zero) TimeIsUp(i);
-        if (_script is null && (!Visible || !Shell.Seen(Handle, RectangleToScreen(ClientRectangle)))) return;
+        _seen = _script is not null || Visible && Shell.Seen(Handle, RectangleToScreen(ClientRectangle));
+        if (!_seen) return;
         foreach (var i in there) if (Environment.TickCount64 >= i.AskNext) AskFor(i);
         if (!_reading)
         {
             _reading = true;
             var w = _desk.Widgets;
-            if (there.Any(i => i.Name is "PC" or "Disks" or "Network")) await w.Pc.Read();
+            if (there.Any(i => i.Name is "PC" or "Disks" or "Network" or "Lava lamp")) await w.Pc.Read();
             if (there.Any(i => i.Name == "Programs")) await w.Pc.ReadPrograms();
             if (there.Any(i => i.Name == "Volume")) w.Sound = await Task.Run(Volume.Read);
+            if (there.Any(i => i.Name == "Sound meter")) w.Loud = await Task.Run(Volume.Meter);
             if (there.Any(i => i.Name == "Now playing")) await w.Player.Read();
             _reading = false;
         }
@@ -43,7 +46,46 @@ sealed partial class RoomWindow
         foreach (var i in there) if (!i.Leaving) Refresh(i);
     }
 
-    void Refresh(Item i) { if (_desk.PaintWidget(i)) Wake(); }
+    bool _seen;
+    double _movedAt;
+    Point _pointer;
+
+    /// <summary>What moves on the widgets, thirty times a second at most, and only what asked for it.</summary>
+    void WidgetsMove()
+    {
+        double now = WidgetArt.Now;
+        if (!_seen || now - _movedAt < 0.03) return;
+        _movedAt = now;
+        foreach (var i in _desk.Items)
+        {
+            if (i.Kind != Kind.Widget || i.Leaving) continue;
+            if (i.Name == "Cat" && _pointer != Cursor.Position) i.NextAt = 0;
+            if (i.NextAt <= now) Refresh(i);
+        }
+        _pointer = Cursor.Position;
+    }
+
+    /// <summary>From a widget to the pointer, in its own width.</summary>
+    Vector2 ToPointer(Item i)
+    {
+        var (at, side) = (_desk.OnScreen(i.At), _desk.OnScreen(i.At + Vector3.Transform(new(_desk.Half(i, i.Size).X, 0, 0), i.Turn)));
+        var p = PointToClient(Cursor.Position);
+        return (new Vector2(p.X, p.Y) - at) / MathF.Max(1, Vector2.Distance(at, side) * 2);
+    }
+
+    /// <summary>For a test: what a server would have said.</summary>
+    static object Told(Item i, string json)
+    {
+        using var doc = System.Text.Json.JsonDocument.Parse(json);
+        return i.Name switch { "Weather" => Weather.Read(i.Text, json), "Wind" => Weather.Blows(doc.RootElement), "Earthquakes" => Quakes.Read(doc.RootElement), _ => throw new InvalidOperationException("no answers for " + i.Name) };
+    }
+
+    void Refresh(Item i)
+    {
+        if (!_desk.PaintWidget(i)) return;
+        _touched.Add(i);
+        if (i.Flying) Wake(); else Rouse();
+    }
 
     /// <summary>Asks the internet for what a widget shows, if it shows such a thing and knows about what.</summary>
     async void AskFor(Item i)
@@ -59,6 +101,8 @@ sealed partial class RoomWindow
             "Sun" when Weather.Place(about) is not null => (async () => await Weather.Sun(about), 180),
             "Air" when Weather.Place(about) is not null => (async () => await Weather.Quality(about), 60),
             "Umbrella" when Weather.Place(about) is not null => (async () => await Weather.Showers(about), 30),
+            "Wind" when Weather.Place(about) is not null => (async () => await Weather.Wind(about), 15),
+            "Earthquakes" when Weather.Place(about) is not null => (async () => await Quakes.Ask(about), 10),
             "Website" when about.Length > 0 => (async () => await Visit.Ask(about), 5),
             "On this day" => (async () => await Past.Ask(DateTime.Today), (int)(DateTime.Today.AddDays(1) - DateTime.Now).TotalMinutes + 1),
             _ => (null, 0),
@@ -102,6 +146,7 @@ sealed partial class RoomWindow
     void Roll(Item i, int sides)
     {
         i.Page = Random.Shared.Next(1, sides + 1);
+        i.Answers++;        // the same number again is a throw too
         if (i.Body is not null && !_desk.Calm) _desk.Physics.Push(i, new(Random.Shared.NextSingle() * 4 - 2, 15, Random.Shared.NextSingle() * 4 - 2), new(0, Random.Shared.NextSingle() * 16 - 8, 0));
         Refresh(i);
         Wake();
@@ -124,15 +169,19 @@ sealed partial class RoomWindow
         var i = _desk.Create("widget:" + Guid.NewGuid().ToString("N"), name, Kind.Widget);
         if (name == "Currency") i.Text = System.Globalization.RegionInfo.CurrentRegion.ISOCurrencySymbol is var mine && mine != "USD" ? "USD " + mine : "EUR USD";
         // the place that was already typed for another one
-        if (name is "Weather" or "Sun" or "Air" or "Umbrella") i.Text = _desk.Items.FirstOrDefault(x => x.Kind == Kind.Widget && Weather.Place(x.Text) is not null)?.Text ?? "";
+        if (Placed(name)) i.Text = _desk.Items.FirstOrDefault(x => x.Kind == Kind.Widget && Weather.Place(x.Text) is not null)?.Text ?? "";
+        if (name == "Hourglass") i.Text = "3";
         if (name == "Countdown") i.Text = Almanac.DateText(new(DateTime.Today.Year + 1, 1, 1), "New Year");
         i.At = at with { Y = 4 };
         _desk.LoadPicture(i);
         _desk.Free(i, Gap(at, _desk.Half(i, 1)), Quaternion.Identity, fly: true);
         Select(i);
         Widgets();
-        if (_script is null && (name is "To-do" or "World clock" or "News" or "GitHub" or "Website" || name is "Weather" or "Sun" or "Air" or "Umbrella" && i.Text.Length == 0 || name == "Paddle" && !File.Exists(PaddleKey))) Open(i);
+        if (_script is null && (name is "To-do" or "World clock" or "News" or "GitHub" or "Website" || Placed(name) && i.Text.Length == 0 || name == "Paddle" && !File.Exists(PaddleKey))) Open(i);
     }
+
+    /// <summary>It is about a place, that has to be typed.</summary>
+    static bool Placed(string widget) => widget is "Weather" or "Sun" or "Air" or "Umbrella" or "Wind" or "Earthquakes";
 
     /// <summary>The nearest place to one on the floor where a thing lies on nothing else. The place itself when the floor is full.</summary>
     Vector3 Gap(Vector3 at, Vector3 half)
@@ -163,7 +212,7 @@ sealed partial class RoomWindow
                 else if (i.Until is null) i.Until = DateTime.UtcNow + i.Left;
                 else (i.Rest, i.Until) = (i.Left, null);
                 break;
-            case "Now playing" when Array.FindIndex(WidgetArt.PlayerButtons, b => Vector2.Distance(b, at * new Vector2(512, WidgetArt.PlayerHigh)) < 31) is >= 0 and var button:
+            case "Now playing" when Array.FindIndex(WidgetArt.PlayerButtons, b => Vector2.Distance(b, p) < 31) is >= 0 and var button:
                 Press(button);
                 return true;
             case "Volume" when _desk.Widgets.Sound is { } now && Vector2.Distance(at, new(0.5f)) < 0.35f:
@@ -178,13 +227,23 @@ sealed partial class RoomWindow
             case "Calculator" when p.Y > WidgetArt.KeysFrom:
                 char key = WidgetArt.Keys[Math.Clamp((int)((p.Y - WidgetArt.KeysFrom) / WidgetArt.KeyHigh), 0, 4)][Math.Clamp((int)((p.X - 12) / WidgetArt.KeyWide), 0, 3)];
                 i.Text = Almanac.Press(i.Text, key);
+                i.Moves["key" + key] = 1;
                 break;
             case "Counter" when Vector2.Distance(p, WidgetArt.CountButton) < 72 || Vector2.Distance(p, WidgetArt.CountReset) < 34:
                 Remember();
                 var (number, what) = Almanac.Count(i.Text);
-                i.Text = Almanac.CountText(Vector2.Distance(p, WidgetArt.CountReset) < 34 ? 0 : number + 1, what);
+                bool zero = Vector2.Distance(p, WidgetArt.CountReset) < 34;
+                i.Text = Almanac.CountText(zero ? 0 : number + 1, what);
+                i.Moves[zero ? "reset" : "button"] = 1;
                 break;
             case "Plant": Water(i); break;
+            case "Hourglass": TurnGlass(i); break;
+            case "Breathe": i.Since = i.Since is null ? DateTime.UtcNow : null; break;
+            case "Aquarium" or "Cradle" or "Cat": i.Since = DateTime.UtcNow; break;
+            case "Candle":
+                Remember();
+                i.Text = i.Text == "out" ? "" : "out";
+                break;
             case "On this day" when i.Answer is Past && p.X > 420 && p.Y > 270: i.Page++; break;
             case "To-do" when at.X * 400 < WidgetArt.TodoTicks:
                 int line = (int)MathF.Round((at.Y * 512 - WidgetArt.TodoFirst) / WidgetArt.TodoStep), all = Almanac.List(i.Text).Length;
@@ -199,6 +258,14 @@ sealed partial class RoomWindow
     }
 
     static void StartStop(Item i) { if (i.Since is null) i.Since = DateTime.UtcNow; else (i.Rest, i.Since) = (i.Ran, null); }
+
+    /// <summary>What has run through runs back: after one minute of three, one is left.</summary>
+    static void TurnGlass(Item i)
+    {
+        var runs = TimeSpan.FromMinutes(i.Minutes) - (i.Until is null ? TimeSpan.Zero : i.Left);
+        i.Until = runs.TotalSeconds < 1 ? null : DateTime.UtcNow + runs;
+        i.Page++;
+    }
 
     void Water(Item i)
     {
@@ -244,7 +311,7 @@ sealed partial class RoomWindow
                 break;
             case "Calendar": i.Page = 0; Refresh(i); break;
             case "To-do": Write(i.Text.Replace("\n", "\r\n"), true, "One thing on each line. Ctrl+Enter or a click elsewhere keeps it", text => Keep(text.Replace("\r", ""))); break;
-            case "Timer":
+            case "Timer" or "Hourglass":
                 Write($"{i.Minutes}", false, "How many minutes?", text =>
                 {
                     if (!int.TryParse(text, out int m) || m is < 1 or > Item.MostMinutes) { Say($"Whole minutes, from 1 to {Item.MostMinutes}"); return; }
@@ -257,8 +324,9 @@ sealed partial class RoomWindow
                     if (Almanac.Date(text) is { } day) Keep(Almanac.DateText(day.Day, day.Name)); else Say("It has to start with a date", 4);
                 });
                 break;
-            case "Weather" or "Sun" or "Air" or "Umbrella":
-                Write(Weather.Place(i.Text)?.Name ?? "", false, "Which town? Its name goes to open-meteo.com, nothing else does", text => { if (text.Length > 0) Look(text, () => Weather.Find(text)); });
+            case "Earthquakes" when under is not null && i.Answer is Quakes { All: [var last, ..] }: Run("https://www.seismicportal.eu/eventdetails.html?unid=" + Uri.EscapeDataString(last.Id)); break;
+            case var name when Placed(name):
+                Write(Weather.Place(i.Text)?.Name ?? "", false, i.Name == "Earthquakes" ? "Near which town? Its name goes to open-meteo.com, where it lies to seismicportal.eu" : "Which town? Its name goes to open-meteo.com, nothing else does", text => { if (text.Length > 0) Look(text, () => Weather.Find(text)); });
                 break;
             case "World clock":
                 Write(Weather.Clock(i.Text).Name, false, "Which city? Its name goes to open-meteo.com, once, for its time zone", text => { if (text.Length > 0) Look(text, () => Weather.Find(text, zone: true)); });
@@ -290,11 +358,12 @@ sealed partial class RoomWindow
                     foreach (var one in _desk.Items.Where(x => x.Name == "Paddle" && x.Kind == Kind.Widget)) { _desk.SetText(one, ""); Refresh(one); AskFor(one); }
                 }, secret: true);
                 break;
-            case "Volume": Run("ms-settings:sound"); break;
+            case "Volume" or "Sound meter": Run("ms-settings:sound"); break;
             case "Now playing": Press(1); break;
             case "Dice": Roll(i, 6); break;
             case "Eight ball": Roll(i, WidgetArt.Answers.Length); break;
-            case "Programs": Run("taskmgr.exe"); break;
+            case "Programs" or "Lava lamp": Run("taskmgr.exe"); break;
+            case "Breathe" or "Aquarium" or "Cradle" or "Cat" or "Candle": Tap(i); break;
             case "Stopwatch": StartStop(i); Refresh(i); break;
             case "Plant": Water(i); Refresh(i); break;
             case "Calculator":

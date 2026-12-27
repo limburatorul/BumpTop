@@ -8,18 +8,18 @@ Page and download: [protagonistlabs.app/desklabs](https://protagonistlabs.app/de
 
 ## What it does
 
-- **Physics**: drag, throw, or push things along the floor (Shift + drag); they bump into each other. The shadow of what is in the hand lies where it will land. Everything is drawn only while something moves, so a room at rest uses next to no processor time.
+- **Physics**: drag, throw, or push things along the floor (Shift + drag); they bump into each other. The shadow of what is in the hand lies where it will land. It is drawn only while something moves, so a room at rest uses next to no processor time; when only widgets move, only they and what is round them are drawn.
 - **Walls**: drag a thing to a wall to pin it there. By default the wallpaper is one sheet, lying on the floor and folded up the walls, so each wall shows its part in its own perspective.
 - **Wallpapers**: the floor follows Windows (this screen's own picture, also when a slideshow turns) or has a picture or video of its own; so have the walls, or they go on with the floor's, or are plain dark or light. Videos play without sound, and stand still while other windows cover the desktop.
 - **Settings** (tray, right button, or Ctrl+,): the wallpapers, the view, how strong the ambient occlusion is, the icons' size, all of them back to normal, their names, starting with Windows.
 - **Piles**: draw round things and press P, or stack them by type or date. Double-click a pile to spread it out, turn the wheel over it to leaf through it. The menu fans it out in a row, with a cross at its end that puts it back as it was. A folder can be opened as a pile and closed again.
-- **Widgets** (right button › Widgets), thirty of them. Each is a thing with its own outline that is dragged, thrown, pinned to a wall, made bigger and deleted like an icon; it only doesn't go into piles.
-  - *Time*: clock, world clock, calendar, stopwatch, kitchen timer, countdown to a date, moon, sunrise and sunset, the year day by day.
-  - *This PC*: processor / graphics / memory dials, disk space, network traffic, the busiest programs, a volume knob (the wheel turns it, a click mutes), what plays now, with its cover and buttons (browsers give Windows a small cover; [Glaze](https://protagonistlabs.app/glaze/) 2.2.15 or newer also leaves the large one for this widget).
-  - *Online*: weather, an umbrella that says whether to take it, the quality of the air, what happened on this day, whether a site answers, a site's news (RSS or Atom), a currency's rate, a GitHub project's downloads, sales in Paddle: today beside yesterday up to the same hour, and two weeks day by day.
-  - *Desk*: to-do list, calculator, tally counter, a plant to be watered once a day, a ball that answers questions, dice.
+- **Widgets** (right button › Widgets), forty of them. Each is a thing with its own outline that is dragged, thrown, pinned to a wall, made bigger and deleted like an icon; it only doesn't go into piles.
+  - *Time*: clock, world clock, calendar, stopwatch, kitchen timer, countdown to a date, moon, sunrise and sunset, the year day by day, an hourglass that a click turns over.
+  - *This PC*: processor / graphics / memory dials, disk space, network traffic, the busiest programs, a volume knob (the wheel turns it, a click mutes), what plays now, with its cover and buttons (browsers give Windows a small cover; [Glaze](https://protagonistlabs.app/glaze/) 2.2.15 or newer also leaves the large one for this widget; the record turns while something plays), two needles over the sound that plays, a lava lamp that goes hotter and faster with the processor.
+  - *Online*: weather, an umbrella that says whether to take it, the quality of the air, a windmill that turns as fast as the wind there, the latest earthquakes around a place, what happened on this day, whether a site answers, a site's news (RSS or Atom), a currency's rate, a GitHub project's downloads, sales in Paddle: today beside yesterday up to the same hour, and two weeks day by day.
+  - *Desk*: to-do list, calculator, tally counter, a plant to be watered once a day, a ball that answers questions, dice, an aquarium (a click feeds the fish), a cat whose eyes follow the pointer, a candle, a Newton's cradle, a circle to breathe with.
 
-  A click presses their buttons, a double click sets them or opens what belongs to them; *right button* on one always sets it. They are read and drawn once a second at most, and not at all while other windows cover the desktop; only the timer goes on.
+  A click presses their buttons, a double click sets them or opens what belongs to them; *right button* on one always sets it. They are read once a second at most. What moves on them moves thirty times a second, and stands still while other windows cover the desktop (only the timers go on) or when "Animation effects" are off in Windows.
 - **Notes and photo frames**, a close look at a thing (Space), a view from above.
 - **Search**: just type, and what matches rises.
 - **Right button**: a round menu; *More* opens Explorer's own.
@@ -34,7 +34,8 @@ Nothing about you or your files. Desk Labs asks GitHub for a new version (Settin
 
 | Widget | Whom it asks | What is sent | How often |
 |---|---|---|---|
-| Weather, Umbrella, Air, Sun | [Open-Meteo](https://open-meteo.com/) (CC BY 4.0) | the town typed, then its coordinates | 30 minutes to 3 hours |
+| Weather, Umbrella, Air, Sun, Wind | [Open-Meteo](https://open-meteo.com/) (CC BY 4.0) | the town typed, then its coordinates | 15 minutes to 3 hours |
+| Earthquakes | Open-Meteo for the town's place, then [seismicportal.eu](https://www.seismicportal.eu/) (EMSC) | the town typed; then its coordinates, rounded to a tenth of a degree | 10 minutes |
 | World clock | Open-Meteo | the city typed | once |
 | Currency | [frankfurter.dev](https://frankfurter.dev/) (European Central Bank) | the two currencies | 3 hours |
 | GitHub | api.github.com | the project's name | an hour |

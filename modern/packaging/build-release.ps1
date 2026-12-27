@@ -13,6 +13,7 @@ $root = Split-Path $PSScriptRoot
 $repo = 'limburatorul/desk-labs'; $branch = 'modern'
 if ($Publish) {
     if (-not $Notes) { throw '-Publish needs -Notes' }
+    if ($Notes.Contains('"')) { throw 'no double quotes in -Notes: Windows PowerShell breaks them on the way to git' }
     if (git -C $root status --porcelain) { throw 'uncommitted changes: a release must match its source' }
     $Sign = $true
 }

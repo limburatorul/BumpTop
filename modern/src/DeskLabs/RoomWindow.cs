@@ -90,7 +90,7 @@ sealed partial class RoomWindow : Form
 
         Application.Idle += (_, _) => { while (_awake && !Shell.PeekMessage(out Message _, IntPtr.Zero, 0, 0, 0)) Frame(); };
         // a menu's or a drag's own loop never goes idle: this keeps the room moving meanwhile
-        _fast.Tick += (_, _) => { if (!_awake && VideosMove()) Wake(); if (_awake && Stopwatch.GetElapsedTime(_last).TotalMilliseconds > 13 || _script is not null) Frame(); };
+        _fast.Tick += (_, _) => { if (!_awake) { WidgetsMove(); if (VideosMove()) Wake(); } if (_awake && Stopwatch.GetElapsedTime(_last).TotalMilliseconds > 13 || _script is not null) Frame(); };
         _fast.Start();
         _slow.Tick += (_, _) => Slow();
         _slow.Start();
@@ -282,9 +282,19 @@ sealed partial class RoomWindow : Form
 
     void Wake()
     {
-        if (!_awake) _last = Stopwatch.GetTimestamp();
+        Rouse();
+        _all = true;
+    }
+
+    /// <summary>For a frame in which only the <see cref="_touched"/> widgets are drawn again, if nothing else moves.</summary>
+    void Rouse()
+    {
+        if (!_awake && _script is null) _last = Stopwatch.GetTimestamp();        // a script's waits go by the frames
         _awake = true;
     }
+
+    bool _all = true;
+    readonly HashSet<Item> _touched = [];
 
     int _frames;
     double _worst, _spent;
@@ -296,13 +306,25 @@ sealed partial class RoomWindow : Form
         if (_script is not null) Play(dt);
         if (IsDisposed) return;
         HoldOn(dt);
-        VideosMove();
-        bool busy = _desk.Advance(dt) | OverlayMoves(dt);
+        WidgetsMove();
+        bool film = VideosMove(), busy = _desk.Advance(dt) | OverlayMoves(dt) | _drag != Drag.None;
+        bool rest = !film && !busy && !_all, part = rest && _touched.Count > 0 && _desk.Dim == 0;
         if (_track is not null) _desk.Track(_track, dt);
-        _desk.Render(DrawOverlay);
+        _awake = busy;
+        if (rest && _touched.Count == 0 && _shot is null) return;      // a test's hand waits
+        _desk.Render(DrawOverlay, part ? _touched : null);
         double took = Stopwatch.GetElapsedTime(_last).TotalMilliseconds;
         (_frames, _spent, _worst) = (_frames + 1, _spent + took, Math.Max(_worst, took));
         if (_shot is not null) { _gpu.Save(_shot); _shot = null; }
+        if (_patch is not null && part)
+        {
+            _gpu.Save(_patch + "-part.png");
+            _desk.Render(DrawOverlay);
+            _gpu.Save(_patch + "-all.png");
+            _patch = null;
+        }
+        _touched.Clear();
+        _all = busy;        // where things came to rest is still to be drawn
         if (!_gpu.Present())
         {
             // ponytail: the graphics driver was reset or updated: starting again is the whole recovery
@@ -310,10 +332,9 @@ sealed partial class RoomWindow : Form
             Process.Start(new ProcessStartInfo(Environment.ProcessPath!, Environment.GetCommandLineArgs().Skip(1)));
             Environment.Exit(1);
         }
-        _awake = busy || _drag != Drag.None || _script is not null;
     }
 
-    string? _shot;
+    string? _shot, _patch;
     StreamWriter? _track;
 
     void Play(float dt)
@@ -334,8 +355,14 @@ sealed partial class RoomWindow : Form
             case "do": Do(line[3..]); break;
             case "answer": _answer = line[7..].Replace("\\n", "\n"); break;
             case "shot": _shot = p[1]; break;
+            case "patch": _patch = p[1]; break;
             case "dump": File.WriteAllText(p[1], Dump()); break;
             case "sales": var till = _desk.Items.Last(i => i.Name == "Paddle"); (till.Answer, till.Answers) = (SalesFrom(p[1]), till.Answers + 1); Refresh(till); break;
+            case "answers":     // a widget's name with _ for spaces, and what it is told, as its server would
+                var told = _desk.Items.Last(i => i.Name == p[1].Replace('_', ' '));
+                (told.Answer, told.Answers, told.AskNext) = (Told(told, line[(p[0].Length + p[1].Length + 2)..]), told.Answers + 1, long.MaxValue);
+                Refresh(told);
+                break;
             case "track": _track = new(p[1]); break;
             case "quit": _track?.Dispose(); Close(); break;
             default: throw new InvalidOperationException("script: " + line);

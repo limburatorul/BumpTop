@@ -107,6 +107,11 @@ var rain = Weather.Showers(J("""{"utc_offset_seconds":7200,"hourly":{"time":["20
 Check(rain.Next(new(2026, 12, 26, 21, 30, 0)).Length == 3 && rain.Next(new(2026, 12, 26, 22, 5, 0)) is [{ Chance: 30 }, _], "the hours of rain that are still to come");
 Check(Weather.Quality(J("""{"current":{"european_aqi":51,"pm2_5":34.1,"pm10":45.6}}""")) is { Index: 51, Words: "Moderate" } && Odd(() => Weather.Quality(J("""{"current":{"european_aqi":null,"pm2_5":1,"pm10":1}}"""))) && Odd(() => Weather.Sun(J("{}"))) && Odd(() => Weather.Showers(J("""{"utc_offset_seconds":0,"hourly":{"time":["x"],"precipitation_probability":[1]}}"""))), "the air; odd answers refused");
 Check(Past.Read(J("""{"selected":[{"text":"A","year":-44,"pages":[]},{"text":"B","year":1900,"pages":[{"content_urls":{"desktop":{"page":"https://en.wikipedia.org/wiki/B"}}}]}]}""")).Events is [(-44, "A", ""), (1900, "B", "https://en.wikipedia.org/wiki/B")] && Odd(() => Past.Read(J("""{"selected":[]}"""))) && Odd(() => Past.Read(J("{}"))), "a day of other years");
+var wind = Weather.Blows(J("""{"current":{"wind_speed_10m":24.6,"wind_gusts_10m":41,"wind_direction_10m":350}}"""));
+Check(wind is { Speed: 25, Gust: 41, Side: "north" } && (wind with { From = 225 }).Side == "south-west" && (wind with { From = 360 }).Side == "north" && Odd(() => Weather.Blows(J("""{"current":{}}"""))), "the wind and where it comes from");
+var shocks = Quakes.Read(J("""{"features":[{"properties":{"unid":"x1","time":"2026-12-25T19:14:27.01Z","mag":3.7,"flynn_region":"BLACK SEA","depth":-16.6}}]}"""));
+Check(shocks.All is [{ Id: "x1", Size: 3.7, Where: "Black Sea", Deep: 16.6, Utc: { Hour: 19, Kind: DateTimeKind.Utc } }] && Quakes.Read(J("""{"features":[]}""")).All.Length == 0 && Odd(() => Quakes.Read(J("""{"error":1}"""))), "earthquakes, none, and an odd answer");
+Check((await Quakes.Ask("Bucharest|44.43|26.1")).All.Length <= 3 && (await Quakes.Ask("Nowhere|-55|-120")).All is not null && (await Weather.Wind("Bucharest|44.43|26.1")).Speed >= 0, "the seismologists and Open-Meteo themselves answer");
 Check((await Visit.Ask("https://nowhere.invalid/")).Status == 0, "a site that isn't there gives no answer");
 
 Console.WriteLine(wrong == 0 ? "All good." : $"{wrong} wrong.");
