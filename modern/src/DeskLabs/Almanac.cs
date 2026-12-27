@@ -49,6 +49,57 @@ static class Almanac
             ? (Math.Max(0, grown), Math.Max(0, (today - last).Days)) : (0, 1);
     public static string Water(string text, DateTime today) => Plant(text, today) is (var grown, > 0) ? $"{today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)} {grown + 1}" : text;
 
+    /// <summary>A habit's days and its name, kept as "name, a new line, the days".</summary>
+    public static (HashSet<DateTime> Days, string Name) Habit(string text)
+    {
+        var parts = text.Split('\n', 2);
+        return ([.. (parts is [_, var days] ? days : "").Split(' ').Select(d => DateTime.TryParseExact(d, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day) ? day : default).Where(d => d != default)], parts[0].Trim());
+    }
+    /// <summary>The last year of them is kept.</summary>
+    public static string HabitText(IEnumerable<DateTime> days, string name) => $"{name.Replace('\n', ' ')}\n{string.Join(' ', days.Order().TakeLast(366).Select(d => d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)))}";
+    /// <summary>How many days in a row, up to today, or to yesterday while today isn't over.</summary>
+    public static int Streak(HashSet<DateTime> days, DateTime today)
+    {
+        var from = days.Contains(today) ? today : today.AddDays(-1);
+        int n = 0;
+        while (days.Contains(from.AddDays(-n))) n++;
+        return n;
+    }
+
+    static readonly int[][] Rows = [[0, 1, 2], [3, 4, 5], [6, 7, 8], [0, 3, 6], [1, 4, 7], [2, 5, 8], [0, 4, 8], [2, 4, 6]];
+    /// <summary>Tic-tac-toe, line by line: X, O, and a dot for an empty place.</summary>
+    public static string Board(string text) => text.Length == 9 && text.All("XO.".Contains) ? text : ".........";
+    public static (char? Who, int[]? Row) Winner(string board) => Rows.FirstOrDefault(r => board[r[0]] != '.' && board[r[0]] == board[r[1]] && board[r[1]] == board[r[2]]) is { } row ? (board[row[0]], row) : (null, null);
+    /// <summary>A cross, and the nought that answers it: it wins where it can, stops a row of two, and else plays anywhere, so it can be beaten. A finished game starts anew.</summary>
+    public static string Play(string board, int at)
+    {
+        if (Winner(board).Who is not null || !board.Contains('.')) return Board("");
+        if (board[at] != '.') return board;
+        string Put(int n, char c) => board[..n] + c + board[(n + 1)..];
+        board = Put(at, 'X');
+        if (Winner(board).Who is not null || !board.Contains('.')) return board;
+        int[] free = [.. Enumerable.Range(0, 9).Where(n => board[n] == '.')];
+        int best = free.Where(n => Winner(Put(n, 'O')).Who == 'O').Concat(free.Where(n => Winner(Put(n, 'X')).Who == 'X')).Append(free[Random.Shared.Next(free.Length)]).First();
+        return Put(best, 'O');
+    }
+
+    /// <summary>A struck string as a WAV file: the tone and four above it, the higher the sooner gone.</summary>
+    public static byte[] Note(int key)
+    {
+        const int rate = 22050, length = rate * 3 / 2;
+        double tone = 261.63 * Math.Pow(2, key / 12.0) * Math.Tau / rate;
+        using var file = new MemoryStream();
+        using var w = new BinaryWriter(file);
+        w.Write("RIFF"u8); w.Write(36 + length * 2); w.Write("WAVEfmt "u8); w.Write(16); w.Write((short)1); w.Write((short)1); w.Write(rate); w.Write(rate * 2); w.Write((short)2); w.Write((short)16); w.Write("data"u8); w.Write(length * 2);
+        for (int n = 0; n < length; n++)
+        {
+            double t = n / (double)rate, sum = 0;
+            for (int over = 1; over <= 5; over++) sum += Math.Sin(n * tone * over) * Math.Exp(-t * (2 + over * 1.4)) / (over * over);
+            w.Write((short)(sum * 15000 * Math.Min(1, t * 300) * Math.Min(1, (length - n) / 800.0)));
+        }
+        return file.ToArray();
+    }
+
     /// <summary>
     /// The calculator after one more key, as a pocket one works: what was pressed first is done first. It is kept as "what it
     /// shows, what it holds, the sign that waits, whether the next digit starts a new number". C clears, b takes a digit back.

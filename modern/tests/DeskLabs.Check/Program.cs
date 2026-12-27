@@ -112,6 +112,18 @@ Check(wind is { Speed: 25, Gust: 41, Side: "north" } && (wind with { From = 225 
 var shocks = Quakes.Read(J("""{"features":[{"properties":{"unid":"x1","time":"2026-12-25T19:14:27.01Z","mag":3.7,"flynn_region":"BLACK SEA","depth":-16.6}}]}"""));
 Check(shocks.All is [{ Id: "x1", Size: 3.7, Where: "Black Sea", Deep: 16.6, Utc: { Hour: 19, Kind: DateTimeKind.Utc } }] && Quakes.Read(J("""{"features":[]}""")).All.Length == 0 && Odd(() => Quakes.Read(J("""{"error":1}"""))), "earthquakes, none, and an odd answer");
 Check((await Quakes.Ask("Bucharest|44.43|26.1")).All.Length <= 3 && (await Quakes.Ask("Nowhere|-55|-120")).All is not null && (await Weather.Wind("Bucharest|44.43|26.1")).Speed >= 0, "the seismologists and Open-Meteo themselves answer");
+var free = Holidays.Read(J("""[{"date":"2027-01-01","localName":"Anul Nou","name":"New Year","global":true},{"date":"2027-01-05","localName":"Ici","name":"Here","global":false}]"""));
+Check(free.Days is [{ Name: "Anul Nou", Day: { Day: 1, Month: 1 } }] && Holidays.Country(" ro ") == "RO" && Holidays.Country("R/") is null && Holidays.Country("ROU") is null && Odd(() => Holidays.Read(J("""{"status":400}"""))), "holidays, those of the whole country, and the country's letters");
+var kp = J("""[{"time_tag":"2026-12-27T06:00:00","kp":1.67},{"time_tag":"2026-12-27T09:00:00","kp":2.33},{"time_tag":"2026-12-27T12:00:00","kp":5},{"time_tag":"2026-12-28T00:00:00","kp":3.67}]""");
+Check(Aurora.Read(kp, new(2026, 12, 27, 10, 0, 0, DateTimeKind.Utc)) is { Kp: 2.33, Next: { Kp: 5, Utc.Hour: 12 } } && Aurora.Read(kp, new(2026, 12, 29, 0, 0, 0, DateTimeKind.Utc)) is { Kp: 3.67, Next: null } && Odd(() => Aurora.Read(J("[]"), DateTime.UtcNow)), "the northern lights now and at their best");
+var iss = Station.Read(J("""[{"timestamp":1000,"latitude":0,"longitude":170,"altitude":418.2},{"timestamp":1300,"latitude":0,"longitude":-170,"altitude":417}]"""));
+Check(iss.Now(iss.From.AddSeconds(150)) is { } half && System.Numerics.Vector3.Distance(half, Station.OnEarth(0, 180)) < 0.001f && iss.Now(iss.From.AddSeconds(301)) is null, "the space station between two places, over the date line");
+var (ticked, habit) = Almanac.Habit(Almanac.HabitText([new(2026, 12, 25), new(2026, 12, 26), new(2026, 12, 23)], "Read"));
+Check(habit == "Read" && ticked.Count == 3 && Almanac.Streak(ticked, new(2026, 12, 27)) == 2 && Almanac.Streak(ticked, new(2026, 12, 26)) == 2 && Almanac.Streak(ticked, new(2026, 12, 28)) == 0 && Almanac.Habit("") is { Days.Count: 0, Name: "" }, "a habit's days in a row");
+Check(Almanac.Play("XX.OO....", 2) == "XXXOO...." && Almanac.Play("X..OO...X", 1) == "XX.OOO..X" && Almanac.Play("X........", 1)[2] == 'O' && Almanac.Play("XXXOO....", 5) == "........." && Almanac.Play("XO.......", 1) == "XO......." && Almanac.Board("nonsense!") == ".........", "tic-tac-toe wins, stops and starts anew");
+var note = Almanac.Note(0);
+Check(note.Length == 44 + 33075 * 2 && BitConverter.ToInt32(note, 40) == note.Length - 44 && Enumerable.Range(0, 33075).Max(n => Math.Abs((int)BitConverter.ToInt16(note, 44 + n * 2))) is > 8000 and < 32000, "a piano's note is a whole WAV file and isn't cut");
+Check((await Holidays.Ask("RO")).Days.Length > 3 && (await Aurora.Ask()).Kp is >= 0 and <= 9 && (await Station.Ask()) is { High: > 300 and < 500, Ways.Length: 10 }, "date.nager.at, NOAA and wheretheiss.at themselves answer");
 Check((await Visit.Ask("https://nowhere.invalid/")).Status == 0, "a site that isn't there gives no answer");
 
 Console.WriteLine(wrong == 0 ? "All good." : $"{wrong} wrong.");

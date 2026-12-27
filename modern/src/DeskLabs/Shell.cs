@@ -511,6 +511,15 @@ static class Shell
     // ---------- declarations ----------
 
     public delegate bool EnumProc(IntPtr window, IntPtr l);
+    struct LastInput { public int Size, Time; }
+    [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LastInput last);
+    /// <summary>Since the keyboard or the mouse was last touched.</summary>
+    public static TimeSpan Idle()
+    {
+        var last = new LastInput { Size = 8 };
+        return GetLastInputInfo(ref last) ? TimeSpan.FromMilliseconds(unchecked((uint)(Environment.TickCount - last.Time))) : default;
+    }
+
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc proc, IntPtr l);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string? cls, string? title);
     [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr window, ref POINT p);

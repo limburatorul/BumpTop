@@ -31,7 +31,7 @@ sealed class WidgetArt
     /// <summary>From a widget to the pointer, in the widget's width; the window knows where they are.</summary>
     public Func<Item, Vector2> ToPointer = _ => default;
 
-    public static readonly (string Name, string Glyph)[] Groups = [("Time", "\uE823"), ("This PC", "\uE977"), ("Online", "\uE774"), ("Desk", "\uE70F")];
+    public static readonly (string Name, string Glyph)[] Groups = [("Time", "\uE823"), ("This PC", "\uE977"), ("Online", "\uE774"), ("Desk", "\uE70F"), ("Play", "\uE7FC")];
     ID2D1DeviceContext _pen = null!;
 
     public WidgetArt(Renderer gpu)
@@ -75,13 +75,23 @@ sealed class WidgetArt
             new("Desk", "Calculator", "\uE8EF", "Copy", 2.2f, Of(360, 512), i => i.Text, Calculator),
             new("Desk", "Counter", "\uE710", "Set", 1.6f, Of(400, 440), i => i.Text, Counter),
             new("Desk", "Plant", "\uEC0A", "Water", 2.3f, Of(400, 512), Today, Plant),
-            new("Desk", "Aquarium", "\uED64", "Feed", 3.2f, Of(512, 372), _ => "", Aquarium),
-            new("Desk", "Cat", "\uED54", "Stroke", 2.4f, Of(400, 512), _ => "", Cat),
+            new("Play", "Aquarium", "\uED64", "Feed", 3.2f, Of(512, 372), _ => "", Aquarium),
+            new("Play", "Cat", "\uED54", "Stroke", 2.4f, Of(400, 512), _ => "", Cat),
             new("Desk", "Candle", "\uECAD", "Light or put out", 1.9f, Of(300, 512), i => i.Text, Candle),
-            new("Desk", "Cradle", "\uE7C9", "Swing", 2.4f, Of(512, 400), i => $"{i.Since}", Cradle),
+            new("Play", "Cradle", "\uE7C9", "Swing", 2.4f, Of(512, 400), i => $"{i.Since}", Cradle),
             new("Desk", "Breathe", "\uE95E", "Start or stop", 2f, Of(512, 512), i => $"{i.Since}", Breathe),
-            new("Desk", "Eight ball", "\uE9CE", "Ask", 1.5f, Of(512, 512), i => $"{i.Answers}", EightBall),
-            new("Desk", "Dice", "\uF158", "Throw", 1.2f, Of(512, 512), i => $"{i.Answers}", Dice),
+            new("Play", "Eight ball", "\uE9CE", "Ask", 1.5f, Of(512, 512), i => $"{i.Answers}", EightBall),
+            new("Play", "Dice", "\uF158", "Throw", 1.2f, Of(512, 512), i => $"{i.Answers}", Dice),
+            new("Time", "Holidays", "\uE734", "Country", 2.9f, Of(512, 400), i => $"{Asked(i)}{DateTime.Today:d}", HolidayBoard),
+            new("This PC", "Coffee", "\uEC32", "Minutes", 2.1f, Of(440, 460), i => $"{i.Text}{(Sat is { } s ? (int)(DateTime.UtcNow - s).TotalMinutes : -1)}", Mug),
+            new("This PC", "Ping", "\uE968", "Settings", 2.7f, Of(512, 330), _ => $"{EchoesRead}", PingPong),
+            new("This PC", "Key lamps", "\uE765", "Look", 2f, Of(512, 176), _ => string.Concat(Locks.Select(k => Control.IsKeyLocked(k))), KeyLamps),
+            new("Online", "Space station", "\uE909", "Look", 2.7f, Of(512, 488), i => $"{Asked(i)}{DateTime.Now:mmss}", SpaceStation),
+            new("Online", "Aurora", "\uE793", "Look", 2.7f, Of(512, 440), i => $"{Asked(i)}{DateTime.Now:HH}", NorthernLights),
+            new("Desk", "Habit", "\uE73E", "Name", 2.4f, Of(400, 512), Today, Habit),
+            new("Play", "Snow globe", "\uE9CA", "Shake", 2.3f, Of(420, 512), i => $"{i.Since}", SnowGlobe),
+            new("Play", "Piano", "\uEC4F", "Look", 3f, Of(512, 304), _ => "", Piano),
+            new("Play", "Tic-tac-toe", "\uE80A", "New game", 2.3f, Of(440, 512), i => i.Text, TicTacToe),
         ];
     }
 
@@ -587,7 +597,7 @@ sealed class WidgetArt
     }
 
     /// <summary>The last answer is from too long ago to be shown as now's.</summary>
-    static bool Old(Item i) => (i.Answer switch { Forecast f => f.At, Rain r => r.At, Air a => a.At, Wind w => w.At, _ => DateTime.Now }) < DateTime.Now.AddHours(-2);
+    static bool Old(Item i) => (i.Answer switch { Forecast f => f.At, Rain r => r.At, Air a => a.At, Wind w => w.At, Aurora a => a.At, _ => DateTime.Now }) < DateTime.Now.AddHours(-2);
 
     void News(Item i)
     {
@@ -1212,6 +1222,389 @@ sealed class WidgetArt
             Say(all[n].Where, 23, 82, 290 + n * 38, 270, soft);
             Say(Ago(DateTime.UtcNow - all[n].Utc), 23, 346, 290 + n * 38, 142, soft, 400, Align.Trailing);
         }
+    }
+
+    // ---------- ten more ----------
+
+    /// <summary>A shape shaded from one height to another.</summary>
+    void Veil(IReadOnlyList<Vector2> points, float top, float foot, Color4 from, Color4 to)
+    {
+        using var stops = _pen.CreateGradientStopCollection([new GradientStop(0, from), new GradientStop(1, to)]);
+        using var brush = _pen.CreateLinearGradientBrush(new LinearGradientBrushProperties(new(0, top), new(0, foot)), stops);
+        using var path = _gpu.Shapes.CreatePathGeometry();
+        using (var sink = path.Open())
+        {
+            sink.BeginFigure(points[0], FigureBegin.Filled);
+            for (int n = 1; n < points.Count; n++) sink.AddLine(points[n]);
+            sink.EndFigure(FigureEnd.Closed);
+            sink.Close();
+        }
+        _pen.FillGeometry(path, brush);
+    }
+
+    void HolidayBoard(Item i)
+    {
+        Box(0, 44, 512, 356, 22, C(0x23483A)); Box(12, 56, 488, 332, 14, C(0x2E5C4A));
+        // the string of lights along its upper edge
+        static Vector2 Wire(float u) => new(14 + u * 484, 40 + 34 * MathF.Abs(MathF.Sin(u * MathF.PI * 3)));
+        float t = Going();
+        Shape([.. Enumerable.Range(0, 61).Select(n => Wire(n / 60f))], C(0x14261F), 9);
+        for (int n = 0; n < 12; n++)
+        {
+            var at = Wire((n + 0.5f) / 12);
+            uint c = (n % 4) switch { 0 => 0xFF6B5Eu, 1 => 0xFFD257u, 2 => 0x6FD6FFu, _ => 0x8BE88Bu };
+            float on = 0.5f + 0.5f * MathF.Sin(t * 1.7f + n * 2.4f);
+            Box(at.X - 6, at.Y - 2, 12, 12, 3, C(0x14261F));
+            Disc(at.X, at.Y + 20, 13, C(0x14261F)); Disc(at.X, at.Y + 20, 12, C(c, 0.45f + 0.55f * on));
+            Disc(at.X, at.Y + 20, 5, C(0xFFFFFF, on * 0.8f));
+        }
+        var (white, soft) = (C(0xFFFFFF), C(0xB9D6C8));
+        var days = (i.Answer as Holidays)?.Days.Where(d => d.Day >= DateTime.Today).DistinctBy(d => d.Day).Take(4).ToArray();
+        if (days is null or [])
+        {
+            Say($"Holidays {i.Text}", 36, 34, 170, 444, white, 600);
+            Say(i.Text.Length == 0 ? "Double-click to choose a country" : i.Trouble ?? (days is null ? "Asking date.nager.at…" : "None is known"), 26, 34, 222, 444, soft);
+            return;
+        }
+        static string When(DateTime day) => (day - DateTime.Today).Days switch { 0 => "today", 1 => "tomorrow", var n => $"in {n} days" };
+        Say(days[0].Name, 38, 34, 146, 444, white, 700, Align.Leading, Display);
+        Say($"{days[0].Day.ToString("ddd", English)} {days[0].Day:M}, {When(days[0].Day)}", 26, 34, 192, 444, C(0xFFD257), 600);
+        for (int n = 1; n < days.Length; n++)
+        {
+            Line(new(34, 176 + n * 50), new(478, 176 + n * 50), 1.5f, C(0xFFFFFF, 0.16f));
+            Say(days[n].Name, 24, 34, 201 + n * 50, 300, white, 500);
+            Say(When(days[n].Day), 23, 340, 201 + n * 50, 138, soft, 400, Align.Trailing);
+        }
+    }
+
+    /// <summary>Since when somebody has been at the PC without a break; null while nobody is.</summary>
+    public DateTime? Sat;
+
+    /// <summary>What is left in the mug is what is left until the next break.</summary>
+    void Mug(Item i)
+    {
+        float minutes = Sat is { } since ? (float)(DateTime.UtcNow - since).TotalMinutes : 0, left = Glide("left", Math.Clamp(1 - minutes / i.Minutes, 0, 1), 0.002f, quick: 2);
+        bool over = left <= 0;
+        float rock = over ? MathF.Sin(Gust(9, 1.6f) * MathF.PI * 6) * Hump(Gust(9, 1.6f)) * 0.05f : 0;
+        With(Matrix3x2.CreateRotation(rock, new(180, 350)), () =>
+        {
+            Ring(306, 206, 62, 24, C(0xD3E3EA)); Ring(306, 206, 62, 12, C(0xEEF6F9));
+            Box(56, 90, 248, 262, 34, C(0xD3E3EA)); Box(68, 90, 224, 250, 26, C(0xF3F9FB));
+            float top = 326 - 206 * left;
+            if (left > 0.01f)
+            {
+                float t = Going();
+                Within(68, 90, 224, 250, () =>
+                {
+                    Box(76, top, 208, 332 - top, 20, C(0x6B3E22)); Box(76, top, 208, MathF.Min(26, 332 - top), 6, C(0x8D5A34));
+                    for (int n = 0; n < 4; n++) Disc(104 + n * 50 + 6 * MathF.Sin(t * 0.6f + n), top + 10, 5, C(0xC99868));
+                });
+                // the steam is a thing too, so it is as solid as the mug
+                for (int n = 0; n < 3; n++)
+                {
+                    float up = (t * 0.22f + n / 3f) % 1;
+                    Shape([.. Enumerable.Range(0, 13).Select(k => new Vector2(124 + n * 56 + 9 * MathF.Sin(k * 0.55f + t * 2 + n), 78 - up * 30 - k * 3.2f))], C(0xE9EEF2, Hump(up) * left > 0.25f ? 0.95f : 0), 9);
+                }
+            }
+            Box(82, 104, 14, 190, 7, C(0xFFFFFF, 0.75f));
+        });
+        Box(0, 352, 440, 108, 26, C(0x8A5A34)); Box(0, 352, 440, 14, 7, C(0xAD7748));
+        Say(over ? "Time for a break" : Sat is null ? "Enjoy your break" : $"{(int)(i.Minutes - minutes) + 1} min to a break", 34, 20, 396, 400, C(0xFFFFFF), 600, Align.Center);
+        Say(Sat is null ? "it starts when you are back" : $"{(int)minutes} min at the PC", 23, 20, 434, 400, C(0xF1D9BF), 400, Align.Center);
+    }
+
+    /// <summary>The last answers of 1.1.1.1, in milliseconds, the newest last; -1 for none.</summary>
+    public readonly List<int> Echoes = [];
+    public int EchoesRead;
+    public const int MostEchoes = 30;
+
+    /// <summary>The ball is as quick as the connection.</summary>
+    void PingPong(Item i)
+    {
+        int? last = Echoes.Count > 0 ? Echoes[^1] : null;
+        bool plays = last >= 0;
+        float way = Math.Clamp(0.42f + (last ?? 0) / 160f, 0.42f, 2.4f), at = Spin("ball", plays ? 0.5f / way : 0);
+        Box(0, 0, 512, 330, 24, C(0x1B3A5C)); Box(12, 12, 488, 196, 14, C(0x2A6FB0));
+        Box(18, 18, 476, 184, 10, C(0xFFFFFF)); Box(23, 23, 466, 174, 7, C(0x2F7CC4));
+        Line(new(23, 110), new(489, 110), 3, C(0xFFFFFF, 0.8f));
+        bool there = at < 0.5f;
+        float go = there ? at * 2 : 2 - at * 2, x = 70 + go * 372;
+        // it is struck a little higher and lower each time
+        float from = 110 + 44 * MathF.Sin(there ? 1.3f : 2.6f), to = 110 + 44 * MathF.Sin(there ? 2.6f : 1.3f), y = there ? from + (to - from) * go : to + (from - to) * go;
+        float up = plays ? MathF.Abs(MathF.Sin(go * MathF.PI * 1.5f)) * 24 : 0;
+        if (!plays) (x, y) = (300, 168);
+        foreach (int side in new[] { 0, 1 })
+        {
+            float hit = plays ? MathF.Max(0, 1 - MathF.Abs(go - side) * 6) : 0, px = side == 0 ? 50 - 6 * (1 - hit) : 462 + 6 * (1 - hit), py = 110 + ((side == 0 ? 44 * MathF.Sin(1.3f) : 44 * MathF.Sin(2.6f)) * (plays ? 1 : 0));
+            With(Matrix3x2.CreateRotation((side == 0 ? -1 : 1) * (0.25f + hit * 0.3f), new(px, py)), () => { Box(px - 6, py + 20, 12, 42, 5, C(0xC99868)); Disc(px, py, 29, C(0x20242B)); Disc(px, py, 26, side == 0 ? C(0xD9403A) : C(0x3A3F49)); });
+        }
+        Disc(x + up * 0.3f, y + 6 + up * 0.5f, 8, C(0x0B2740, 0.35f));
+        Line(new(256, 14), new(256, 206), 7, C(0xF3F6FA)); Line(new(256, 14), new(256, 206), 2, C(0x8FA3B8));
+        Disc(x, y - up, 10 + up * 0.08f, C(0xFFFFFF));
+        Say(last is null ? "Ping" : plays ? $"{Glide("ms", last.Value, 0.5f, quick: 6):0} ms" : "No answer", 50, 22, 248, 260, plays || last is null ? C(0xFFFFFF) : C(0xFF9A8F), 700, Align.Leading, Display);
+        Say(last is null ? "asking 1.1.1.1…" : "from 1.1.1.1", 23, 24, 294, 240, C(0xA9C6E4));
+        for (int n = 0; n < Echoes.Count; n++)
+        {
+            float high = Echoes[n] < 0 ? 72 : Math.Clamp(Echoes[n] * 0.72f, 5, 72);
+            Box(490 - (Echoes.Count - n) * 7, 306 - high, 5, high, 2, Echoes[n] < 0 ? C(0xE4572E) : Echoes[n] > 80 ? C(0xF2C14E) : C(0x5BE38B));
+        }
+    }
+
+    public static readonly Keys[] Locks = [System.Windows.Forms.Keys.CapsLock, System.Windows.Forms.Keys.NumLock, System.Windows.Forms.Keys.Scroll];
+
+    void KeyLamps(Item i)
+    {
+        Plate(0, 0, 512, 176, 24, C(0x3A404A), C(0x22262D));
+        for (int n = 0; n < Locks.Length; n++)
+        {
+            bool on = Control.IsKeyLocked(Locks[n]);
+            float x = 14 + n * 164, lit = Glide($"lamp{n}", on ? 1 : 0, 0.01f, quick: 12), down = 5 * lit;
+            Box(x, 16, 156, 146, 18, C(0x14171C)); Plate(x + 4, 16 + down, 148, 132, 16, C(0x565E6B), C(0x434A55));
+            Disc(x + 78, 58 + down, 21, C(0x1B1E23)); Disc(x + 78, 58 + down, 16, C(0x2F4A38));
+            Disc(x + 78, 58 + down, 34, C(0x5BE38B, 0.28f * lit)); Disc(x + 78, 58 + down, 16, C(0x7DFFAA, lit)); Disc(x + 73, 53 + down, 5, C(0xFFFFFF, 0.25f + 0.6f * lit));
+            Say(n switch { 0 => "Caps", 1 => "Num", _ => "Scroll" }, 27, x, 116 + down, 156, on ? C(0xFFFFFF) : C(0xA9B2BF), 600, Align.Center);
+        }
+    }
+
+    // The continents, a few points each, by eye: enough for dots four degrees apart.
+    static readonly float[][] Lands =
+    [
+        [-168, 66, -156, 71, -128, 70, -110, 68, -95, 69, -82, 68, -94, 59, -82, 55, -79, 52, -78, 62, -65, 59, -56, 52, -66, 45, -70, 42, -76, 35, -81, 31, -80, 25, -83, 29, -90, 30, -97, 27, -97, 22, -91, 19, -87, 21, -88, 16, -83, 14, -83, 10, -78, 8, -82, 7, -88, 13, -97, 16, -106, 21, -113, 30, -118, 34, -124, 41, -124, 48, -134, 57, -147, 61, -158, 57, -166, 61],
+        [-78, 8, -72, 12, -62, 10, -52, 5, -50, 0, -35, -6, -39, -16, -48, -26, -57, -36, -65, -42, -69, -53, -74, -50, -73, -38, -70, -20, -76, -14, -81, -5, -78, 2],
+        [-55, 82, -25, 83, -20, 72, -42, 60, -52, 66, -58, 75, -70, 78],
+        [-6, 35, 10, 37, 11, 33, 20, 31, 32, 31, 37, 21, 43, 11, 51, 12, 41, -2, 40, -15, 35, -22, 32, -29, 25, -34, 18, -34, 12, -17, 13, -6, 9, 3, 4, 6, -8, 4, -17, 14, -16, 23, -9, 31],
+        [49, -12, 50, -16, 47, -25, 44, -24, 44, -16],
+        [-9, 37, -9, 43, -1, 44, -4, 48, 3, 51, 8, 54, 9, 57, 11, 54, 20, 55, 24, 59, 29, 60, 22, 61, 25, 65, 17, 62, 16, 56, 11, 59, 5, 60, 12, 66, 25, 71, 40, 67, 44, 67, 60, 69, 72, 72, 100, 77, 113, 74, 140, 72, 170, 70, 180, 68, 179, 63, 163, 60, 162, 56, 156, 52, 156, 60, 142, 59, 135, 54, 141, 49, 130, 42, 127, 35, 125, 39, 118, 39, 122, 36, 122, 30, 110, 21, 106, 19, 109, 12, 105, 9, 100, 13, 103, 2, 98, 9, 94, 17, 88, 22, 80, 15, 77, 8, 73, 18, 67, 25, 57, 26, 51, 28, 48, 30, 52, 24, 57, 24, 59, 21, 52, 16, 44, 12, 39, 21, 34, 29, 36, 36, 27, 37, 29, 41, 41, 41, 37, 46, 31, 46, 28, 43, 23, 40, 22, 37, 19, 41, 13, 45, 18, 40, 16, 38, 12, 42, 8, 44, 3, 42, 0, 39, -5, 36],
+        [-6, 50, 2, 51, 1, 53, -2, 58, -6, 58, -4, 54], [-24, 66, -14, 66, -14, 64, -22, 63], [130, 32, 140, 35, 142, 40, 146, 44, 141, 46, 139, 38, 132, 36],
+        [109, 1, 117, 7, 118, 1, 115, -4, 110, -3], [95, 5, 104, -2, 106, -6, 101, -3], [131, 0, 141, -2, 150, -10, 141, -9, 137, -5], [120, 18, 124, 12, 126, 7, 122, 8],
+        [114, -22, 122, -18, 131, -12, 136, -12, 136, -16, 140, -17, 142, -11, 146, -19, 153, -27, 150, -37, 141, -38, 136, -34, 130, -32, 116, -35], [172, -34, 178, -38, 171, -46, 167, -46, 173, -40],
+    ];
+
+    static readonly Lazy<Vector3[]> Land = new(() =>
+    {
+        static bool In(float[] shape, double lon, double lat)
+        {
+            bool inside = false;
+            for (int n = 0, m = shape.Length - 2; n < shape.Length; m = n, n += 2)
+                if (shape[n + 1] > lat != shape[m + 1] > lat && lon < (shape[m] - shape[n]) * (lat - shape[n + 1]) / (shape[m + 1] - shape[n + 1]) + shape[n]) inside = !inside;
+            return inside;
+        }
+        List<Vector3> all = [];
+        for (int lat = -86; lat < 86; lat += 4)
+        {
+            int round = Math.Max(4, (int)(90 * Math.Cos(lat * Math.PI / 180)));
+            for (int n = 0; n < round; n++) { double lon = -180 + 360.0 * n / round; if (lat < -70 || Lands.Any(l => In(l, lon, lat))) all.Add(Station.OnEarth(lat, lon)); }
+        }
+        return [.. all];
+    });
+
+    /// <summary>The earth from above the station, lit as it is now, with the way it goes next.</summary>
+    void SpaceStation(Item i)
+    {
+        const float cx = 256, cy = 206, r = 182;
+        var station = i.Answer as Station;
+        var now = DateTime.UtcNow;
+        var at = station?.Now(now);
+        var under = at is { } p ? p : Station.OnEarth(25, 15);
+        // the station stands a little above the middle, so the earth is turned as it goes
+        float east = MathF.Atan2(under.X, under.Z), north = MathF.Asin(Math.Clamp(under.Y, -1, 1)) * 0.7f;
+        Vector3 Seen(Vector3 v)
+        {
+            float x = v.X * MathF.Cos(east) - v.Z * MathF.Sin(east), z = v.X * MathF.Sin(east) + v.Z * MathF.Cos(east);
+            return new(x, v.Y * MathF.Cos(north) - z * MathF.Sin(north), v.Y * MathF.Sin(north) + z * MathF.Cos(north));
+        }
+        Vector2 Put(Vector3 seen, float high = 1) => new(cx + seen.X * r * high, cy - seen.Y * r * high);
+        // where the sun is overhead, to a degree or two
+        var sun = Station.OnEarth(-23.44 * Math.Cos((now.DayOfYear + 10) * Math.Tau / 365.25), (12 - now.TimeOfDay.TotalHours) * 15);
+        Disc(cx, cy, r + 12, C(0x6FB6F2)); Disc(cx, cy, r + 6, C(0x1D5FA8)); Disc(cx, cy, r, C(0x123A6E));
+        foreach (var v in Land.Value)
+        {
+            var seen = Seen(v);
+            if (seen.Z < 0.05f) continue;
+            float day = Math.Clamp(Vector3.Dot(v, sun) * 5 + 0.5f, 0, 1);
+            var to = Put(seen);
+            Disc(to.X, to.Y, 2 + 3.6f * seen.Z, new Color4(0.24f + 0.24f * day, 0.34f + 0.5f * day, 0.42f - 0.02f * day, 1));
+        }
+        var (white, soft) = (C(0xFFFFFF), C(0xA9C6E4));
+        if (at is not null)
+        {
+            // dashes that run along the way of the next forty minutes
+            float run = Going() * 0.5f % 1;
+            for (float m = 1 - run; m < 40; m += 1)
+                if (station!.Now(now.AddMinutes(m)) is { } next && Seen(next) is { Z: > 0 } s) { var d = Put(s, 1.03f); Disc(d.X, d.Y, 3.4f, C(0xFFD43B, 1 - m / 46)); }
+            var here = Put(Seen(under), 1.05f);
+            With(Matrix3x2.CreateRotation(-0.35f, here), () =>
+            {
+                foreach (int side in new[] { -1, 1 }) for (int n = 0; n < 2; n++) foreach (int half in new[] { -1, 1 })
+                    { float x = here.X + side * (28 + n * 17); Box(x - 6, here.Y + (half < 0 ? -27 : 4), 12, 23, 2, C(0xE0A33E)); Line(new(x, here.Y + half * 5), new(x, here.Y + half * 26), 1.5f, C(0x8A5A1E)); }
+                Box(here.X - 52, here.Y - 3, 104, 6, 2, C(0xDDE2E8)); Box(here.X - 9, here.Y - 19, 18, 38, 8, C(0xFFFFFF)); Box(here.X - 16, here.Y - 7, 32, 14, 6, C(0xC3CAD3));
+            });
+            if (run < 0.2f) Disc(here.X, here.Y - 22, 5, C(0xFF5A4E));
+        }
+        Box(46, 384, 420, 104, 24, C(0x15243B));
+        if (at is null) { Say("Space station", 34, 66, 416, 380, white, 600, Align.Center); Say(i.Trouble ?? "Asking where it is…", 24, 66, 458, 380, soft, 400, Align.Center); return; }
+        double lat = Math.Asin(under.Y) * 180 / Math.PI, lon = Math.Atan2(under.X, under.Z) * 180 / Math.PI;
+        Say($"{Math.Abs(lat):0.0}° {(lat < 0 ? "S" : "N")}  {Math.Abs(lon):0.0}° {(lon < 0 ? "W" : "E")}", 36, 66, 415, 380, white, 700, Align.Center, Display);
+        Say($"{station!.High:0} km up, {(Vector3.Dot(under, sun) > -0.34f ? "in the sun" : "in the earth’s shadow")}", 24, 66, 458, 380, soft, 400, Align.Center);
+    }
+
+    void NorthernLights(Item i)
+    {
+        var lights = i.Answer as Aurora;
+        float strong = Glide("strong", lights is null ? 0 : Math.Clamp((float)lights.Kp / 6, 0.16f, 1), 0.01f, 0, 2), t = Going() * 0.5f;
+        Box(0, 0, 512, 440, 22, C(0xE9EDF2)); Plate(16, 16, 480, 300, 6, C(0x060B1E), C(0x17324A));
+        Within(16, 16, 480, 300, () =>
+        {
+            for (int n = 0; n < 40; n++) Disc(20 + n * 83 % 472, 20 + n * 47 % 190, 1.2f + n % 3 * 0.6f, C(0xFFFFFF, 0.35f + 0.4f * MathF.Abs(MathF.Sin(t * 1.4f + n))));
+            foreach (var (n, foot, high, c) in new[] { (0, 176f, 150f, 0xB05CFFu), (1, 214f, 150f, 0x35E0A1u), (2, 246f, 120f, 0x7CFF9Bu) })
+            {
+                Vector2 Hem(float u) => new(16 + u * 480, foot + 22 * MathF.Sin(u * 7 + t * 0.7f + n * 2) + 9 * MathF.Sin(u * 17 - t * 1.1f + n));
+                float Tall(float u) => high * (0.35f + 0.65f * strong) * (0.72f + 0.28f * MathF.Sin(u * 11 + t * 0.9f + n * 3));
+                List<Vector2> hem = [.. Enumerable.Range(0, 41).Select(k => Hem(k / 40f))], edge = [.. Enumerable.Range(0, 41).Select(k => (40 - k) / 40f).Select(u => Hem(u) - new Vector2(0, Tall(u)))];
+                Veil([.. hem, .. edge], foot - high, foot + 20, C(c, 0), C(c, 0.12f + 0.5f * strong));
+                for (int k = 0; k < 40; k++) { float u = (k + 0.5f) / 40; var a = Hem(u); Line(a, a - new Vector2(0, Tall(u) * 0.8f), 5, C(c, strong * 0.16f * MathF.Abs(MathF.Sin(k * 1.7f + t * 1.6f)))); }
+            }
+            Shape([new(16, 316), new(16, 270), new(90, 236), new(150, 268), new(236, 226), new(320, 272), new(410, 240), new(496, 276), new(496, 316)], C(0x0A1420));
+            Box(330, 276, 44, 26, 2, C(0x1E1410)); Shape([new(322, 278), new(352, 256), new(382, 278)], C(0x2E201A)); Box(346, 284, 13, 11, 1, C(0xFFC85A));
+        });
+        var (ink, soft) = (C(0x23272E), C(0x66707E));
+        if (lights is null) { Say("Aurora", 34, 24, 350, 460, ink, 600); Say(i.Trouble ?? "Asking NOAA…", 24, 24, 396, 460, soft); return; }
+        Say($"Kp {lights.Kp.ToString("0.#", CultureInfo.CurrentCulture)}", 46, 24, 352, 160, ink, 700, Align.Leading, Display);
+        Say(Aurora.Words(lights.Kp), 29, 186, 354, 304, lights.Kp >= 5 ? C(0x1E8E5A) : ink, 600, Align.Trailing);
+        Say(lights.Next is { } next ? $"up to Kp {next.Kp.ToString("0.#", CultureInfo.CurrentCulture)} on {next.Utc.ToLocalTime().ToString("dddd", English)}, {next.Utc.ToLocalTime():t}" : "no forecast after this", 24, 24, 402, 464, soft);
+    }
+
+    /// <summary>Where the button under the days begins.</summary>
+    public const float HabitButton = 424;
+
+    void Habit(Item i)
+    {
+        var (days, name) = Almanac.Habit(i.Text);
+        var today = DateTime.Today;
+        bool done = days.Contains(today);
+        Box(0, 0, 400, 512, 26, C(0xF7F1E3)); Box(0, 0, 400, 10, 5, C(0xFFFFFF));
+        var ink = C(0x3B3427);
+        Say(name.Length > 0 ? name : "A habit", 29, 28, 48, 256, ink, 700, Align.Leading, Display);
+        int row = Almanac.Streak(days, today);
+        Say(name.Length > 0 ? row == 0 ? "start today" : row == 1 ? "1 day" : $"{row} days in a row" : "Double-click to name it", 23, 28, 88, 260, C(0x8A7D64));
+        // the flame grows with the days
+        float big = Glide("flame", row == 0 ? 0 : 0.55f + 0.45f * MathF.Min(1, row / 14f), 0.004f, quick: 6);
+        if (big > 0.02f)
+        {
+            float t = Going(), lean = 5 * MathF.Sin(t * 5) + 2 * MathF.Sin(t * 11);
+            void Flame(float w, float h, uint c) => Shape([.. Enumerable.Range(0, 25).Select(n => n / 24f * MathF.Tau).Select(a => new Vector2(332 + MathF.Sin(a) * w * big * (1 - 0.5f * MathF.Max(0, MathF.Cos(a))) + lean * MathF.Max(0, MathF.Cos(a)), 78 - MathF.Cos(a) * h * big * (MathF.Cos(a) > 0 ? 1.5f : 0.7f)))], C(c));
+            Flame(30, 38, 0xF2782E); Flame(18, 22, 0xFFD257);
+        }
+        // five weeks, today the last
+        int first = (int)CultureInfo.CurrentCulture.DateTimeFormat.FirstDayOfWeek, place = ((int)today.DayOfWeek - first + 7) % 7;
+        for (int n = 0; n < 35; n++)
+        {
+            var day = today.AddDays(n - 28 - place);
+            float x = 47 + n % 7 * 51, y = 148 + n / 7 * 53;
+            if (day > today) { Disc(x, y, 4, C(0xDDD2BA)); continue; }
+            float full = Glide($"{day:MMdd}", days.Contains(day) ? 1 : 0, 0.01f, quick: 10);
+            Disc(x, y, 20, C(0xE6DCC5));
+            if (full > 0) Disc(x, y, 20 * full, C(0x4CB071));
+            if (full > 0.5f) Shape([new(x - 8, y), new(x - 2, y + 7), new(x + 9, y - 7)], C(0xFFFFFF), 4);
+            if (day == today) Ring(x, y, 23, 3, ink);
+        }
+        float press = Glide("press", 0, 0.01f, quick: 8) * 4;
+        Box(28, HabitButton + press, 344, 62, 31, done ? C(0x4CB071) : ink);
+        Say(done ? "Done today" : "Do it today", 28, 28, HabitButton + 30 + press, 344, C(0xFFFFFF), 600, Align.Center);
+    }
+
+    /// <summary>For how long the snow whirls after a shake.</summary>
+    const float SnowFalls = 15;
+
+    void SnowGlobe(Item i)
+    {
+        float since = i.Since is null || Calm ? 99 : (float)i.Ran.TotalSeconds, air = Math.Clamp(1 - since / SnowFalls, 0, 1), whirl = MathF.Exp(-since * 0.5f);
+        if (air > 0) Again();
+        float t = (float)(Now % 3600);
+        Disc(210, 206, 204, C(0xD3E3EA)); Disc(210, 206, 194, C(0x16305A));
+        using var ball = _gpu.Shapes.CreateEllipseGeometry(new Ellipse(new(210, 206), 194, 194));
+        using var layer = _pen.CreateLayer(null);
+        _pen.PushLayer(new LayerParameters1 { ContentBounds = new Vortice.RawRectF(0, 0, 420, 420), GeometricMask = ball, MaskAntialiasMode = AntialiasMode.PerPrimitive, MaskTransform = Matrix3x2.Identity, Opacity = 1 }, layer);
+        Disc(292, 92, 26, C(0xFFF1C4));
+        Shape([new(0, 330), new(96, 210), new(170, 290), new(270, 190), new(420, 330)], C(0x24477C));
+        float deep = 322 + 12 * air;        // what whirls doesn't lie
+        foreach (var (x, high) in new[] { (92f, 130f), (330f, 158f), (366f, 96f) })
+        {
+            Box(x - 6, deep - 12, 12, 26, 2, C(0x5B3A22));
+            for (int n = 0; n < 3; n++) { float y = deep - 8 - n * high * 0.26f, w = 46 - n * 11; Shape([new(x - w, y), new(x, y - high * 0.42f), new(x + w, y)], C(0x2E7D54)); Shape([new(x - w * 0.42f, y - high * 0.24f), new(x, y - high * 0.42f), new(x + w * 0.42f, y - high * 0.24f)], C(0xF4F9FC)); }
+        }
+        Box(164, deep - 76, 104, 86, 3, C(0xA9472F)); Box(236, deep - 142, 18, 46, 2, C(0x7A3322));
+        Shape([new(146, deep - 72), new(216, deep - 132), new(286, deep - 72)], C(0xF4F9FC)); Shape([new(166, deep - 74), new(216, deep - 114), new(266, deep - 74)], C(0x7A3322));
+        Box(180, deep - 56, 26, 26, 2, C(0xFFD257)); Box(226, deep - 58, 26, 60, 2, C(0x5B2A1C)); Line(new(193, deep - 56), new(193, deep - 30), 3, C(0x7A3322));
+        Disc(210, deep + 330, 340, C(0xF4F9FC));
+        const int flakes = 90;
+        for (int n = 0; n < flakes; n++)
+        {
+            if (n >= flakes * air) break;
+            float own = n * 0.618034f % 1, fall = (n * 0.754877f + t * (0.07f + 0.05f * own)) % 1;
+            Disc(30 + own * 360 + (10 + 90 * whirl) * MathF.Sin(t * (0.8f + 3 * whirl) + n), 20 + fall * 330 + 60 * whirl * MathF.Cos(t * 3.4f + n * 1.3f), 3 + n % 3 * 1.4f, C(0xFFFFFF, 0.95f));
+        }
+        _pen.PopLayer();
+        Shape(Arc(210, 206, 172, -0.21f, -0.09f), C(0xFFFFFF, 0.75f), 12); Shape(Arc(210, 206, 172, -0.06f, -0.04f), C(0xFFFFFF, 0.75f), 12);
+        Shape([new(70, 384), new(350, 384), new(388, 498), new(32, 498)], C(0x7A4B2C)); Box(56, 374, 308, 28, 12, C(0x9A6A41)); Box(24, 482, 372, 30, 12, C(0x5B3A22));
+    }
+
+    /// <summary>The key under a point of the piano: 0 is the lower C, 12 the upper; null beside the keys.</summary>
+    public static int? PianoKey(Vector2 p)
+    {
+        if (p.Y is < 84 or > 284 || p.X is < 16 or >= 496) return null;
+        int white = (int)((p.X - 16) / 60);
+        if (p.Y < 204) for (int n = 0; n < Blacks.Length; n++) if (MathF.Abs(p.X - 16 - Blacks[n].After * 60) < 20) return Blacks[n].Key;
+        return Whites[white];
+    }
+
+    static readonly int[] Whites = [0, 2, 4, 5, 7, 9, 11, 12];
+    static readonly (int After, int Key)[] Blacks = [(1, 1), (2, 3), (4, 6), (5, 8), (6, 10)];
+
+    void Piano(Item i)
+    {
+        Plate(0, 0, 512, 304, 20, C(0x2B2024), C(0x140E10)); Box(12, 72, 488, 10, 3, C(0x9E2B34));
+        Say("Desk Labs", 27, 0, 40, 512, C(0xD9B56A), 600, Align.Center, "Georgia");
+        for (int n = 0; n < 8; n++)
+        {
+            float down = Glide($"key{Whites[n]}", 0, 0.01f, quick: 7);
+            Box(17 + n * 60, 76, 58, 208, 7, C(0xB9B2A4)); Box(17 + n * 60, 76, 58, 200 + 7 * down, 7, new Color4(1, 0.985f - 0.16f * down, 0.95f - 0.6f * down, 1));
+        }
+        foreach (var (after, key) in Blacks)
+        {
+            float down = Glide($"key{key}", 0, 0.01f, quick: 7), x = 16 + after * 60 - 19;
+            Box(x, 76, 38, 128, 5, C(0x0D0B0C)); Box(x + 4, 76, 30, 112 + 8 * down, 5, new Color4(0.23f + 0.75f * down, 0.2f + 0.56f * down, 0.22f + 0.1f * down, 1));
+        }
+    }
+
+    public static readonly Vector2 GameAt = new(28, 28);
+    public const float GameCell = 128;
+
+    /// <summary>The click plays the crosses, Desk Labs the noughts.</summary>
+    void TicTacToe(Item i)
+    {
+        string board = Almanac.Board(i.Text);
+        var (won, line) = Almanac.Winner(board);
+        bool full = !board.Contains('.');
+        Box(0, 0, 440, 512, 20, C(0x8A5A34)); Box(12, 12, 416, 488, 12, C(0x2C3A34));
+        var chalk = C(0xF1F4EE, 0.92f);
+        for (int n = 1; n < 3; n++) { Line(GameAt + new Vector2(n * GameCell, 6), GameAt + new Vector2(n * GameCell, 378), 6, chalk); Line(GameAt + new Vector2(6, n * GameCell), GameAt + new Vector2(378, n * GameCell), 6, chalk); }
+        for (int n = 0; n < 9; n++)
+        {
+            float t = Turned($"cell{n}", $"{board[n]}", board[n] == 'O' ? 0.9f : 0.35f).Done;
+            var c = GameAt + new Vector2(n % 3 + 0.5f, n / 3 + 0.5f) * GameCell;
+            if (board[n] == 'X')
+                foreach (var (from, a, b) in new[] { (0f, new Vector2(-36, -36), new Vector2(36, 36)), (0.5f, new Vector2(36, -36), new Vector2(-36, 36)) })
+                { if (Math.Clamp((t - from) * 2, 0, 1) is > 0 and var u) Line(c + a, c + a + (b - a) * u, 11, C(0xFF9A76)); }
+            else if (board[n] == 'O' && t > 0.45f) Shape(Arc(c.X, c.Y, 40, 0, MathF.Max(0.02f, (t - 0.45f) / 0.55f)), C(0x8FD3FF), 11);
+        }
+        float struck = Turned("won", $"{won}", 1.4f).Done;
+        if (line is [var first, _, var last] && struck > 0.6f)
+        {
+            Vector2 a = GameAt + new Vector2(first % 3 + 0.5f, first / 3 + 0.5f) * GameCell, b = GameAt + new Vector2(last % 3 + 0.5f, last / 3 + 0.5f) * GameCell, along = Vector2.Normalize(b - a) * 52;
+            Line(a - along, a - along + (b - a + along * 2) * ((struck - 0.6f) / 0.4f), 9, C(0xFFD257));
+        }
+        Say(won == 'X' ? "You won. Again?" : won == 'O' ? "I won. Again?" : full ? "A draw. Again?" : board.All(c => c == '.') ? "You begin" : "Your turn", 32, 28, 458, 384, chalk, 600, Align.Center);
     }
 
     // ---------- sound ----------

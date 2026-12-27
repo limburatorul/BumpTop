@@ -13,11 +13,12 @@ Page and download: [protagonistlabs.app/desklabs](https://protagonistlabs.app/de
 - **Wallpapers**: the floor follows Windows (this screen's own picture, also when a slideshow turns) or has a picture or video of its own; so have the walls, or they go on with the floor's, or are plain dark or light. Videos play without sound, and stand still while other windows cover the desktop.
 - **Settings** (tray, right button, or Ctrl+,): the wallpapers, the view, how strong the ambient occlusion is, the icons' size, all of them back to normal, their names, starting with Windows.
 - **Piles**: draw round things and press P, or stack them by type or date. Double-click a pile to spread it out, turn the wheel over it to leaf through it. The menu fans it out in a row, with a cross at its end that puts it back as it was. A folder can be opened as a pile and closed again.
-- **Widgets** (right button › Widgets), forty of them. Each is a thing with its own outline that is dragged, thrown, pinned to a wall, made bigger and deleted like an icon; it only doesn't go into piles.
-  - *Time*: clock, world clock, calendar, stopwatch, kitchen timer, countdown to a date, moon, sunrise and sunset, the year day by day, an hourglass that a click turns over.
-  - *This PC*: processor / graphics / memory dials, disk space, network traffic, the busiest programs, a volume knob (the wheel turns it, a click mutes), what plays now, with its cover and buttons (browsers give Windows a small cover; [Glaze](https://protagonistlabs.app/glaze/) 2.2.15 or newer also leaves the large one for this widget; the record turns while something plays), two needles over the sound that plays, a lava lamp that goes hotter and faster with the processor.
-  - *Online*: weather, an umbrella that says whether to take it, the quality of the air, a windmill that turns as fast as the wind there, the latest earthquakes around a place, what happened on this day, whether a site answers, a site's news (RSS or Atom), a currency's rate, a GitHub project's downloads, sales in Paddle: today beside yesterday up to the same hour, and two weeks day by day.
-  - *Desk*: to-do list, calculator, tally counter, a plant to be watered once a day, a ball that answers questions, dice, an aquarium (a click feeds the fish), a cat whose eyes follow the pointer, a candle, a Newton's cradle, a circle to breathe with.
+- **Widgets** (right button › Widgets), fifty of them. Each is a thing with its own outline that is dragged, thrown, pinned to a wall, made bigger and deleted like an icon; it only doesn't go into piles.
+  - *Time*: clock, world clock, calendar, stopwatch, kitchen timer, countdown to a date, moon, sunrise and sunset, the year day by day, an hourglass that a click turns over, a country's next public holidays.
+  - *This PC*: processor / graphics / memory dials, disk space, network traffic, the busiest programs, a volume knob (the wheel turns it, a click mutes), what plays now, with its cover and buttons (browsers give Windows a small cover; [Glaze](https://protagonistlabs.app/glaze/) 2.2.15 or newer also leaves the large one for this widget; the record turns while something plays), two needles over the sound that plays, a lava lamp that goes hotter and faster with the processor, a mug that empties the longer you sit without a break (five minutes away from the keyboard and mouse fill it again), a table tennis ball as quick as your connection, the Caps, Num and Scroll Lock lamps.
+  - *Online*: weather, an umbrella that says whether to take it, the quality of the air, a windmill that turns as fast as the wind there, the latest earthquakes around a place, what happened on this day, whether a site answers, a site's news (RSS or Atom), a currency's rate, a GitHub project's downloads, the space station over the earth as it is lit now, with its way for the next forty minutes, the northern lights (NOAA's Kp index and its forecast), sales in Paddle: today beside yesterday up to the same hour, and two weeks day by day.
+  - *Desk*: to-do list, calculator, tally counter, a plant to be watered once a day, a habit ticked day by day, a candle, a circle to breathe with.
+  - *Play*: an aquarium (a click feeds the fish), a cat whose eyes follow the pointer, a Newton's cradle, a ball that answers questions, dice, a snow globe (shake it, or click), a piano of one octave, tic-tac-toe against Desk Labs.
 
   A click presses their buttons, a double click sets them or opens what belongs to them; *right button* on one always sets it. They are read once a second at most. What moves on them moves thirty times a second, and stands still while other windows cover the desktop (only the timers go on) or when "Animation effects" are off in Windows.
 - **Notes and photo frames**, a close look at a thing (Space), a view from above.
@@ -42,6 +43,10 @@ Nothing about you or your files. Desk Labs asks GitHub for a new version (Settin
 | News | the site typed | | 30 minutes |
 | Website | the site typed | | 5 minutes |
 | On this day | en.wikipedia.org (CC BY-SA 4.0) | the day | once a day |
+| Holidays | [date.nager.at](https://date.nager.at/) | the country's two letters (Windows' region until you choose another) | twice a day |
+| Space station | [wheretheiss.at](https://wheretheiss.at/) | the times it is asked for | 35 minutes |
+| Aurora | [NOAA](https://www.swpc.noaa.gov/) | | an hour |
+| Ping | 1.1.1.1 (Cloudflare) | an empty echo request | 5 seconds |
 | Paddle | api.paddle.com | your API key | 10 minutes |
 
 **The Paddle key** needs one permission, `transaction.read`; give it no other. It is kept in `%APPDATA%\DeskLabs\paddle.key`, encrypted by Windows for your account, is sent to Paddle's address alone and never shown again. Typing `forget` in its place erases it. The amounts are what reaches you, after tax, Paddle's fee and refunds.
@@ -119,6 +124,7 @@ Videos: the same shapes, H.264 .mp4, 30 frames a second, at most 4096 wide (so 3
 - English only. Screen readers get nothing from the room.
 - Never tried by hand: Show desktop (Win+D), Explorer's menu, dragging to and from other programs, the photo frame, deleting.
 - The Paddle widget was tried with Paddle's test data, not with a live account's key.
+- The piano plays one note at a time. The continents under the space station are drawn roughly, by eye.
 - A running timer or stopwatch is lost when Desk Labs closes. Network disks are not listed. The disk widget shows at most eight.
 - Tried only with "Fill" wallpapers: Fit, Stretch, Tile, Centre and Span follow Windows' rules but were not compared with it. Of videos, only H.264 in .mp4 was tried; other kinds play if Windows has the codec. Animated GIFs show their first picture.
 

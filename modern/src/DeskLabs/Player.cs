@@ -135,6 +135,15 @@ static class Volume
         [PreserveSig] int GetChannelsPeakValues(int channels, [Out, MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 0)] float[] peaks);
     }
 
+    static readonly Dictionary<int, System.Media.SoundPlayer> Notes = [];
+    /// <summary>Strikes a key, so many half tones above the C in the middle of a piano.</summary>
+    // ponytail: Windows' simplest player, so a note ends the one before it; a mixer if chords are ever asked for
+    public static void Strike(int key)
+    {
+        if (!Notes.TryGetValue(key, out var note)) Notes[key] = note = new(new MemoryStream(Almanac.Note(key)));
+        note.Play();
+    }
+
     static T? Use<T>(Func<IAudioEndpointVolume, T> what)
     {
         try

@@ -37,6 +37,77 @@ static class Online
     public static async Task<JsonDocument> Json(string address) => JsonDocument.Parse(await Http.GetStringAsync(address));
 }
 
+/// <summary>A country's next public holidays, from date.nager.at: only the country's two letters are sent.</summary>
+sealed record Holidays((DateTime Day, string Name)[] Days)
+{
+    public static string? Country(string text) => text.Trim().ToUpperInvariant() is [>= 'A' and <= 'Z', >= 'A' and <= 'Z'] two ? two : null;
+
+    public static async Task<Holidays> Ask(string country)
+    {
+        string answer = await Online.Http.GetStringAsync("https://date.nager.at/api/v3/NextPublicHolidays/" + country);
+        if (answer.Length == 0) return new([]);
+        using var doc = JsonDocument.Parse(answer);
+        return Read(doc.RootElement);
+    }
+
+    /// <summary>Those the whole country has.</summary>
+    public static Holidays Read(JsonElement answer) => new([.. answer.EnumerateArray().Where(h => h.GetProperty("global").GetBoolean())
+        .Select(h => (h.GetProperty("date").GetDateTime().Date, h.GetProperty("localName").GetString() ?? ""))]);
+}
+
+/// <summary>How restless the earth's magnetic field is, from 0 to 9: from about 5 on the northern lights come south. NOAA's figures.</summary>
+sealed record Aurora(DateTime At, double Kp, (DateTime Utc, double Kp)? Next)
+{
+    public static string Words(double kp) => kp switch { < 3 => "Quiet", < 4 => "Unsettled", < 5 => "Active", < 6 => "Small storm", < 7 => "Storm", < 8 => "Strong storm", _ => "Severe storm" };
+
+    public static async Task<Aurora> Ask()
+    {
+        using var doc = await Online.Json("https://services.swpc.noaa.gov/products/noaa-planetary-k-index-forecast.json");
+        return Read(doc.RootElement, DateTime.UtcNow);
+    }
+
+    /// <summary>Each figure is for three hours: the one of now, and the highest of those to come.</summary>
+    public static Aurora Read(JsonElement answer, DateTime utc)
+    {
+        var all = answer.EnumerateArray().Select(k => (Utc: DateTime.SpecifyKind(k.GetProperty("time_tag").GetDateTime(), DateTimeKind.Utc), Kp: k.GetProperty("kp").GetDouble())).OrderBy(k => k.Utc).ToArray();
+        var next = all.Where(k => k.Utc > utc).OrderByDescending(k => k.Kp).ThenBy(k => k.Utc).Select(k => ((DateTime, double)?)k).FirstOrDefault();
+        return new(DateTime.Now, all.Last(k => k.Utc <= utc).Kp, next);
+    }
+}
+
+/// <summary>Where the International Space Station is, every five minutes from <paramref name="From"/> on, as directions from the earth's middle.</summary>
+sealed record Station(DateTime From, System.Numerics.Vector3[] Ways, double High)
+{
+    const int Step = 300, Points = 10;
+
+    public static async Task<Station> Ask()
+    {
+        long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        using var doc = await Online.Json("https://api.wheretheiss.at/v1/satellites/25544/positions?timestamps=" + string.Join(',', Enumerable.Range(0, Points).Select(n => now + n * Step)));
+        return Read(doc.RootElement);
+    }
+
+    public static Station Read(JsonElement answer)
+    {
+        var all = answer.EnumerateArray().OrderBy(p => p.GetProperty("timestamp").GetInt64()).ToArray();
+        return new(DateTimeOffset.FromUnixTimeSeconds(all[0].GetProperty("timestamp").GetInt64()).UtcDateTime,
+            [.. all.Select(p => OnEarth(p.GetProperty("latitude").GetDouble(), p.GetProperty("longitude").GetDouble()))], all[0].GetProperty("altitude").GetDouble());
+    }
+
+    /// <summary>On the ball of the earth: x to 90 east, y to the north pole, z to where 0, 0 is.</summary>
+    public static System.Numerics.Vector3 OnEarth(double lat, double lon) { var (a, b) = ((float)(lat * Math.PI / 180), (float)(lon * Math.PI / 180)); return new(MathF.Cos(a) * MathF.Sin(b), MathF.Sin(a), MathF.Cos(a) * MathF.Cos(b)); }
+
+    /// <summary>Between two of them along the shortest way, which is a few kilometres off at most. Null after the last.</summary>
+    public System.Numerics.Vector3? Now(DateTime utc)
+    {
+        double at = Math.Max(0, (utc - From).TotalSeconds / Step);
+        int n = (int)at;
+        if (n >= Ways.Length - 1) return null;
+        float u = (float)(at - n), angle = MathF.Acos(Math.Clamp(System.Numerics.Vector3.Dot(Ways[n], Ways[n + 1]), -1, 1));
+        return angle < 1e-4f ? Ways[n] : (Ways[n] * MathF.Sin((1 - u) * angle) + Ways[n + 1] * MathF.Sin(u * angle)) / MathF.Sin(angle);
+    }
+}
+
 /// <summary>The latest earthquakes around a place, newest first: the European-Mediterranean Seismological Centre's list.</summary>
 sealed record Quakes(Quakes.One[] All)
 {
